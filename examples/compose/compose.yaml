@@ -1,0 +1,33 @@
+# Copy this directory, create .env from env.example, then run:
+#   docker compose up -d
+# Apache, PHP and MySQL run in this one container.
+services:
+  lamp:
+    image: mattrayner/lamp:latest-2404-php8.5
+    ports:
+      # Only this machine can reach the site.
+      - "127.0.0.1:8080:8080"
+    environment:
+      # Used when the database volume is empty. There is no default.
+      MYSQL_ADMIN_PASS: ${MYSQL_ADMIN_PASS:?set MYSQL_ADMIN_PASS in .env}
+    volumes:
+      - ./app:/app:ro
+      - mysql-data:/var/lib/mysql
+    # Gives MySQL time to shut down cleanly.
+    stop_grace_period: 75s
+    healthcheck:
+      # Written out in full because 1.0.0 images have no built-in check.
+      # /adminer is a redirect, so no application code runs.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS -o /dev/null --max-time 4 http://127.0.0.1:8080/adminer
+          && mysqladmin --no-defaults --protocol=socket
+          --socket=/run/mysql/mysqld.sock --connect-timeout=4 ping >/dev/null 2>&1
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+
+volumes:
+  mysql-data:

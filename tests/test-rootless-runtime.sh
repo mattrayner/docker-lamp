@@ -227,6 +227,89 @@ run_denied_mount_fixture() {
     fi
 }
 
+# Bootstrap passwords must not reach PHP on any start. The first boot and a
+# restart take different paths through the entrypoint, so check both.
+run_credential_environment_fixture() {
+    local container boot
+    container=$(rootless_resource_name "credential-env-${SERVICE}")
+
+    docker rm --force --volumes "${container}" >/dev/null 2>&1 || true
+    restricted_run "${container}" --mount type=volume,dst=/var/lib/mysql \
+        -e "MYSQL_ADMIN_PASS=credential-env-password-${SERVICE}"
+    for boot in first second; do
+        [[ "${boot}" == first ]] || docker restart --time 75 "${container}" >/dev/null
+        wait_for_direct_service "${container}"
+        docker exec "${container}" bash -ec '
+            pid=$(cat /run/lamp/apache2/apache2.pid)
+            for target in 1 "${pid}"; do
+                test -r "/proc/${target}/environ"
+                ! tr "\0" "\n" < "/proc/${target}/environ" | grep -Eq "^MYSQL_(ADMIN|USER)_PASS" || exit 1
+            done
+        ' || fail "${container} kept a MySQL password in PID 1 or Apache on the ${boot} boot"
+        docker exec "${container}" docker-lamp-healthcheck >/dev/null
+    done
+    docker rm --force --volumes "${container}" >/dev/null
+}
+
+run_invalid_php_values_fixture() {
+    local setting
+    # Unusual but valid values must keep working.
+    web_exec env PHP_POST_MAX_SIZE=0 PHP_UPLOAD_MAX_FILESIZE=64m PHP_TIMEZONE=Etc/GMT+1 bash -c \
+        'source /usr/local/lib/docker-lamp/runtime.sh; validate_php_ini_values' \
+        || fail "${SERVICE} rejected valid PHP settings"
+    local -a invalid=(
+        $'PHP_TIMEZONE=UTC\nauto_prepend_file=/tmp/x'
+        'PHP_TIMEZONE=Not/AZone'
+        $'PHP_UPLOAD_MAX_FILESIZE=10M\nauto_prepend_file=/tmp/x'
+        'PHP_POST_MAX_SIZE=lots'
+    )
+
+    for setting in "${invalid[@]}"; do
+        if web_exec env "${setting}" /run.sh >/dev/null 2>&1; then
+            fail "${SERVICE} accepted an invalid ${setting%%=*}"
+        fi
+        web_exec env "${setting}" /run.sh 2>&1 | grep -q "runtime error: ${setting%%=*}" \
+            || fail "${SERVICE} did not name ${setting%%=*} in its error"
+    done
+}
+
+# `docker stop` signals PID 1, not the initializer, so test that path itself.
+run_docker_stop_during_init_fixture() {
+    local container fixture_root state_root started status attempt
+    container=$(rootless_resource_name "stop-during-init-${SERVICE}")
+    fixture_root=$(mktemp -d)
+    printf '#!/bin/sh\necho import-started\nexec sleep 300\n' > "${fixture_root}/10-slow.sh"
+    chmod 0755 "${fixture_root}/10-slow.sh"
+    make_fixture_world_readable "${fixture_root}"
+    state_root=$(mktemp -d)
+    docker run --rm --user 0:0 --entrypoint /bin/chown \
+        --mount "type=bind,src=${state_root},dst=/state" \
+        "$(runtime_test_image)" 1000:1000 /state >/dev/null
+
+    docker rm --force "${container}" >/dev/null 2>&1 || true
+    restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
+        --mount "type=bind,src=${fixture_root},dst=/docker-entrypoint-initdb.d,readonly" \
+        -e "MYSQL_ADMIN_PASS=stop-during-init-password-${SERVICE}"
+    for ((attempt = 1; attempt <= 60; attempt++)); do
+        docker logs "${container}" 2>&1 | grep -q import-started && break
+        sleep 1
+    done
+    (( attempt <= 60 )) || fail "${container} did not reach the slow import"
+    started=${SECONDS}
+    docker stop --time 75 "${container}" >/dev/null
+    status=$(docker inspect --format '{{.State.ExitCode}}' "${container}")
+    (( SECONDS - started < 60 )) || fail "${container} ignored docker stop during initialization"
+    [[ "${status}" == 143 ]] || fail "${container} exited ${status} after docker stop during initialization"
+    [[ "$(fixture_mysql_state "${state_root}")" == initializing ]] \
+        || fail "${container} did not keep the interrupted state marker"
+    docker start "${container}" >/dev/null
+    assert_container_failed "${container}"
+    [[ "$(docker logs "${container}" 2>&1 | grep -c import-started)" == 1 ]] \
+        || fail "${container} replayed imports on an interrupted volume"
+    docker rm --force "${container}" >/dev/null
+    remove_fixture_paths "${fixture_root}" "${state_root}"
+}
+
 run_mysql_native_aio_configuration_fixture() {
     local container
     container=$(rootless_resource_name "native-aio-default-${SERVICE}")
@@ -327,7 +410,7 @@ run_mysql_force_kill_fixture() {
 }
 
 run_mysql_lifecycle_fixture() {
-    local state_root container interrupted secret='phase2-secret-must-not-appear'
+    local state_root container secret='phase2-secret-must-not-appear'
 
     state_root=$(mktemp -d)
     docker run --rm --user 0:0 --entrypoint /bin/chown \
@@ -723,6 +806,7 @@ run_phase3_transport_php_backup_fixture() {
     apache_listener_present "${container}" 1F90
     apache_listener_present "${container}" 20FB
     ! apache_listener_present "${container}" 01BB || fail "${container} listened on forbidden port 443"
+    docker exec "${container}" docker-lamp-healthcheck >/dev/null || fail "${container} was unhealthy with native TLS"
     curl --silent --show-error --dump-header - --output /dev/null --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" http://phase3.local/ \
         | grep -Fxq $'Location: https://phase3.local/\r'
@@ -811,6 +895,9 @@ for variant in "${VARIANTS[@]}"; do
     run_denied_mount_fixture
     [[ "${variant}" == 2204 ]] && run_mysql_native_aio_configuration_fixture
     run_disabled_php_overrides_fixture
+    run_invalid_php_values_fixture
+    run_credential_environment_fixture
+    run_docker_stop_during_init_fixture
     run_mysql_lifecycle_fixture
     run_mysql_bind_fixture
     run_mysql_credential_fixture

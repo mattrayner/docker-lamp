@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-readonly PROJECT_ROOT=$(cd "${SCRIPT_DIR}/.." && pwd)
+PROJECT_ROOT=$(cd "${SCRIPT_DIR}/.." && pwd)
+readonly PROJECT_ROOT
 readonly COMPOSE_FILE="${PROJECT_ROOT}/docker-compose.test.yml"
 
 test_compose_project() {
@@ -18,8 +19,11 @@ test_compose_project() {
 
 compose_project=$(test_compose_project) || exit $?
 readonly COMPOSE_PROJECT="${compose_project}"
-readonly COMPOSE_NETWORK="${COMPOSE_PROJECT}_default"
-readonly DEFAULT_VARIANTS=(2204 2404 2604)
+# shellcheck source=../versions.env
+source "${PROJECT_ROOT}/versions.env"
+read -r -a DEFAULT_VARIANTS <<<"${VARIANTS}"
+readonly DEFAULT_VARIANTS
+unset VARIANTS
 if [[ -n "${TEST_VARIANTS:-}" ]]; then
     # Candidate CI supplies one release variant so it can test one immutable
     # final-image digest without starting unrelated services.
@@ -46,24 +50,19 @@ compose() {
     "${COMPOSE[@]}" -f "${COMPOSE_FILE}" -p "${COMPOSE_PROJECT}" "$@"
 }
 
+# 2404 -> 24.04, for supported variants only.
+variant_os_version() {
+    local variant=$1
+
+    [[ " ${DEFAULT_VARIANTS[*]} " == *" ${variant} "* ]] \
+        || { echo "unknown Ubuntu variant ${variant}" >&2; return 1; }
+    printf '%s.%s' "${variant:0:2}" "${variant:2}"
+}
+
 select_variant() {
     local variant=$1
 
-    case "${variant}" in
-        2204)
-            OS_VERSION='22.04'
-            ;;
-        2404)
-            OS_VERSION='24.04'
-            ;;
-        2604)
-            OS_VERSION='26.04'
-            ;;
-        *)
-            fail "unknown Ubuntu variant ${variant}"
-            ;;
-    esac
-
+    OS_VERSION=$(variant_os_version "${variant}")
     SERVICE="web${variant}"
     ADMIN_PASSWORD="test-admin-password-${variant}"
     WEB_PORT=''
@@ -143,12 +142,7 @@ build_php_artifacts() {
     : "${DOCKER_DEFAULT_PLATFORM:?DOCKER_DEFAULT_PLATFORM must be set (for example, linux/amd64 or linux/arm64).}"
 
     for variant in "${VARIANTS[@]}"; do
-        case "${variant}" in
-            2204) os_version='22.04' ;;
-            2404) os_version='24.04' ;;
-            2604) os_version='26.04' ;;
-            *) fail "unknown Ubuntu variant ${variant}" ;;
-        esac
+        os_version=$(variant_os_version "${variant}")
 
         artifact_image="docker-lamp-php-artifact:${variant}"
         echo "Building ${artifact_image} for ${DOCKER_DEFAULT_PLATFORM}"
@@ -157,7 +151,7 @@ build_php_artifacts() {
             --file "${PROJECT_ROOT}/php-builder/Dockerfile" \
             --target artifact \
             --build-arg "UBUNTU_VERSION=${os_version}" \
-            --build-arg 'PHP_VERSION=8.5.12' \
+            --build-arg "PHP_VERSION=${PHP_VERSION}" \
             --tag "${artifact_image}" \
             "${PROJECT_ROOT}"
     done
@@ -215,10 +209,14 @@ test_operating_system() {
 
 test_cli_php() {
     local extension
-    local -a required_extensions=(apcu curl gd mbstring mysqli pdo_mysql xml zip)
+    local -a required_extensions=(
+        apcu bcmath calendar curl exif gd gettext gmp intl mbstring mysqli openssl pcntl
+        pdo_mysql pdo_sqlite soap sockets sodium sqlite3 xml zip 'zend opcache'
+    )
 
-    echo "Checking PHP >= 8.5.12 CLI and required extensions"
-    web_exec php -r 'exit(version_compare(PHP_VERSION, "8.5.12", ">=") ? 0 : 1);'
+    echo "Checking PHP ${PHP_VERSION} CLI and required extensions"
+    [[ "$(web_exec php -r 'echo PHP_VERSION;')" == "${PHP_VERSION}" ]] \
+        || fail "PHP CLI is not version ${PHP_VERSION}"
     for extension in "${required_extensions[@]}"; do
         web_exec php -m | tr '[:upper:]' '[:lower:]' | grep -Fxq "${extension}" \
             || fail "PHP CLI extension ${extension} is not loaded"
@@ -230,7 +228,7 @@ test_cli_php() {
 test_apache_php_and_rewrite() {
     local response apache_php_version
 
-    echo "Checking Apache, mod_rewrite, and Apache PHP >= 8.5.12"
+    echo "Checking Apache, mod_rewrite, and Apache PHP ${PHP_VERSION}"
     resolve_web_port
     web_exec bash -ec '
         export APACHE_CONFDIR=/etc/apache2
@@ -251,8 +249,8 @@ test_apache_php_and_rewrite() {
     else
         fail "Apache did not report its PHP version"
     fi
-    web_exec php -r 'exit(version_compare($argv[1], "8.5.12", ">=") ? 0 : 1);' "${apache_php_version}" \
-        || fail "Apache did not execute PHP >= 8.5.12 (reported ${apache_php_version})"
+    [[ "${apache_php_version}" == "${PHP_VERSION}" ]] \
+        || fail "Apache did not execute PHP ${PHP_VERSION} (reported ${apache_php_version})"
     [[ "${response}" == *"extensions=ok"* ]] || fail "Apache PHP extensions are not loaded"
 }
 
@@ -279,6 +277,15 @@ test_php_runtime_dependencies() {
         'curl=ok'
         'gd=ok'
         'mbstring=ok'
+        'intl=ok'
+        'bcmath=ok'
+        'gmp=ok'
+        'sodium=ok'
+        'soap=ok'
+        'exif=ok'
+        'gettext=ok'
+        'image-formats=ok'
+        'https-stack=ok'
         'xml=ok'
         'zip=ok'
         'mysqli=ok'
@@ -316,7 +323,10 @@ test_mysql() {
     echo "Checking MySQL 9.7"
     version=$(web_exec env MYSQL_PWD="${ADMIN_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uadmin \
         --skip-column-names --batch --execute 'SELECT VERSION()')
-    [[ "${version}" =~ ^9\.7\. ]] || fail "expected MySQL 9.7, got ${version}"
+    [[ "${version}" == "${MYSQL_VERSION}" ]] || fail "expected MySQL ${MYSQL_VERSION}, got ${version}"
+    # Optional plugins must still load after the image strips debug symbols.
+    web_exec env MYSQL_PWD="${ADMIN_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uadmin --execute \
+        "INSTALL COMPONENT 'file://component_validate_password'; UNINSTALL COMPONENT 'file://component_validate_password'"
 }
 
 test_mysql_utf8mb4_and_restore() {
@@ -362,15 +372,15 @@ test_xdebug_coverage() {
 
 test_composer() {
     echo "Checking Composer version and project validation"
-    web_exec bash -ec '
+    web_exec env "EXPECTED_COMPOSER=${COMPOSER_VERSION}" bash -ec '
         set -e
         working_directory=$(mktemp -d)
         trap "rm -rf \"${working_directory}\"" EXIT
         cd "${working_directory}"
         printf "%s\\n" '\''{"name":"docker-lamp/dependency-check","description":"Local Composer validation test","license":"MIT","require":{}}'\'' > composer.json
         ! php -m | tr "[:upper:]" "[:lower:]" | grep -Fx xdebug
-        composer --version | grep -Eq "^Composer version 2\\.10\\.3 "
-        XDEBUG_ENABLED=1 composer --version | grep -Eq "^Composer version 2\\.10\\.3 "
+        composer --version | grep -Fq "Composer version ${EXPECTED_COMPOSER} "
+        XDEBUG_ENABLED=1 composer --version | grep -Fq "Composer version ${EXPECTED_COMPOSER} "
         COMPOSER_DISABLE_NETWORK=1 COMPOSER_ROOT_VERSION=1.0.0 composer validate --no-check-publish
     '
 }
@@ -403,6 +413,49 @@ test_supervisor_apache_recovery() {
     web_exec supervisorctl restart apache2 >/dev/null
     wait_for "${SERVICE} Apache after Supervisor restart" supervisor_running apache2
     wait_for "${SERVICE} HTTP after Supervisor restart" http_page_available
+}
+
+# Load an Adminer page for its CSRF token, then submit a form to the same page.
+# Uses the caller's cookie_jar and response files.
+adminer_post() {
+    local url=$1 token
+    shift
+
+    curl --fail --silent --show-error --max-time 10 \
+        --cookie "${cookie_jar}" --cookie-jar "${cookie_jar}" --output "${response}" "${url}"
+    token=$(perl -ne '$t = $2 while m{name=(["\x27])token\1 value=["\x27]([^"\x27]+)}g; END { print $t // "" }' "${response}")
+    [[ -n "${token}" ]] || { fail "Adminer page ${url} has no CSRF token"; return 1; }
+    curl --fail --silent --show-error --max-time 30 \
+        --cookie "${cookie_jar}" --cookie-jar "${cookie_jar}" --output "${response}" \
+        --data-urlencode "token=${token}" "$@" "${url}"
+}
+
+container_health() {
+    [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(compose ps -q "${SERVICE}")")" == healthy ]]
+}
+
+test_healthcheck() {
+    echo "Checking the container health check"
+    wait_for "${SERVICE} Docker health status" container_health
+    [[ "$(web_exec docker-lamp-healthcheck)" == healthy ]] || fail "health check did not report healthy"
+    ! compose logs --no-color "${SERVICE}" | grep -q 'GET /docker-lamp-health' \
+        || fail "health checks are written to the access log"
+    resolve_web_port
+    [[ "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+        "http://127.0.0.1:${WEB_PORT}/docker-lamp-health")" == 403 ]] \
+        || fail "the health file is reachable from outside the container"
+    # Each service is checked separately: hide only the MySQL socket.
+    web_exec mv /run/mysql/mysqld.sock /run/mysql/hidden.sock
+    if web_exec docker-lamp-healthcheck >/dev/null 2>&1; then
+        web_exec mv /run/mysql/hidden.sock /run/mysql/mysqld.sock
+        fail "health check passed while MySQL was unreachable"
+    fi
+    web_exec mv /run/mysql/hidden.sock /run/mysql/mysqld.sock
+    web_exec env http_proxy=http://127.0.0.1:9 docker-lamp-healthcheck >/dev/null \
+        || fail "health check used a configured HTTP proxy"
+    # Nothing is running in this container, so the check must fail.
+    ! compose run --rm --no-deps -T "${SERVICE}" docker-lamp-healthcheck >/dev/null 2>&1 \
+        || fail "health check passed without running services"
 }
 
 test_adminer() {
@@ -460,6 +513,23 @@ test_adminer() {
     if ! grep -qi 'logout' "${response}"; then
         rm -f "${cookie_jar}" "${response}"
         fail "Adminer did not create an authenticated admin session"
+    fi
+
+    # Issue #146: POST requests from a logged-in session must not be treated as
+    # a new login, which redirected SQL execution and exports to the login page.
+    adminer_post "${adminer_url}?server=localhost&username=admin&sql=" \
+        --data-urlencode 'query=SELECT 99991*99989 AS docker_lamp_probe'
+    if ! grep -q '>9998000099<' "${response}"; then
+        rm -f "${cookie_jar}" "${response}"
+        fail "Adminer did not run a SQL command in a logged-in session"
+    fi
+    adminer_post "${adminer_url}?server=localhost&username=admin&dump=" \
+        --data 'output=text' --data 'format=sql' --data 'db_style=' \
+        --data-urlencode 'table_style=DROP+CREATE' --data 'data_style=INSERT' \
+        --data-urlencode 'databases[]=mysql'
+    if ! grep -q 'CREATE TABLE' "${response}"; then
+        rm -f "${cookie_jar}" "${response}"
+        fail "Adminer did not export a database in a logged-in session"
     fi
 
     rm -f "${cookie_jar}" "${response}"

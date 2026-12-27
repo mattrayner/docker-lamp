@@ -3,7 +3,11 @@ name: Test and publish images
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
+  schedule:
+    # Rebuild weekly so a changed base image or upstream download is noticed
+    # before the next release. Scheduled runs never publish.
+    - cron: '17 4 * * 1'
   release:
     types: [published]
   workflow_dispatch:
@@ -11,14 +15,41 @@ on:
       ref:
         description: Git ref to test (branch, tag, or SHA)
         required: false
-        default: main
+        default: master
         type: string
 
 permissions:
   contents: read
 
+concurrency:
+  # A new push to a pull request replaces its older run. Everything else,
+  # releases above all, runs to completion.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Keep in step with versions.env; tests/test-static.sh checks it.
+  PHP_VERSION: '8.5.14'
+
 jobs:
+  static:
+    # Catch version and shell mistakes in seconds, before the image builds.
+    if: github.event_name != 'release' || github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.ref || github.sha }}
+
+      - name: Run static checks
+        run: |
+          bash tests/test-compose-project-name.sh
+          bash tests/test-kubernetes-manifest.sh
+          bash tests/test-static.sh
+
   integration:
+    needs: static
     # Final releases use the candidate job below so this credential-free job
     # covers PRs, pushes, manual runs, and prerelease validation only.
     if: github.event_name != 'release' || github.event.release.prerelease
@@ -51,6 +82,14 @@ jobs:
             platform: linux/amd64
             architecture: amd64
           - version: '2604'
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            architecture: arm64
+          - version: '2610'
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            architecture: amd64
+          - version: '2610'
             runner: ubuntu-24.04-arm
             platform: linux/arm64
             architecture: arm64
@@ -99,7 +138,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           docker build --platform linux/amd64 --file php-builder/Dockerfile --target artifact \
-            --build-arg UBUNTU_VERSION=24.04 --build-arg PHP_VERSION=8.5.12 \
+            --build-arg UBUNTU_VERSION=24.04 --build-arg "PHP_VERSION=${PHP_VERSION}" \
             --tag docker-lamp-k8s-php:2404 .
           docker build --platform linux/amd64 --file 2404/Dockerfile \
             --build-arg PHP_ARTIFACT_IMAGE=docker-lamp-k8s-php:2404 \
@@ -311,6 +350,16 @@ jobs:
             runner: ubuntu-24.04-arm
             platform: linux/arm64
             architecture: arm64
+          - version: '2610'
+            ubuntu_version: '26.10'
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            architecture: amd64
+          - version: '2610'
+            ubuntu_version: '26.10'
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            architecture: arm64
     runs-on: ${{ matrix.runner }}
     env:
       IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/lamp
@@ -339,7 +388,7 @@ jobs:
         run: |
           release_slug=$(printf '%s' "${RELEASE_TAG}" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-48)
           candidate_id="${release_slug}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.version }}-${{ matrix.architecture }}"
-          php_tag="php-8.5.12-ubuntu${{ matrix.ubuntu_version }}-candidate-${candidate_id}"
+          php_tag="php-${PHP_VERSION}-ubuntu${{ matrix.ubuntu_version }}-candidate-${candidate_id}"
           final_tag="candidate-${candidate_id}"
           printf 'PHP_CANDIDATE_REF=%s\n' "${PHP_ARTIFACT_IMAGE_NAME}:${php_tag}" >> "${GITHUB_ENV}"
           printf 'FINAL_CANDIDATE_REF=%s\n' "${IMAGE_NAME}:${final_tag}" >> "${GITHUB_ENV}"
@@ -357,7 +406,7 @@ jobs:
           push: true
           build-args: |
             UBUNTU_VERSION=${{ matrix.ubuntu_version }}
-            PHP_VERSION=8.5.12
+            PHP_VERSION=${{ env.PHP_VERSION }}
           tags: ${{ env.PHP_CANDIDATE_REF }}
           sbom: true
           provenance: mode=max
@@ -436,7 +485,7 @@ jobs:
           docker compose -f docker-compose.test.yml -p "${TEST_COMPOSE_PROJECT}" logs --no-color || true
 
   promote:
-    # Matrix success means all six native candidate builds were tested before
+    # Matrix success means all eight native candidate builds were tested before
     # promotion starts. PR, push, manual, and prerelease events cannot publish.
     needs: candidate
     if: github.event_name == 'release' && !github.event.release.prerelease && needs.candidate.result == 'success'
@@ -474,9 +523,10 @@ jobs:
           from pathlib import Path
 
           root = Path("promotion-metadata")
-          variants = {"2204": "22.04", "2404": "24.04", "2604": "26.04"}
+          variants = {"2204": "22.04", "2404": "24.04", "2604": "26.04", "2610": "26.10"}
           platforms = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
           release_tag = os.environ["RELEASE_TAG"]
+          php_version = os.environ["PHP_VERSION"]
           run_id = os.environ["RUN_ID"]
           run_attempt = os.environ["RUN_ATTEMPT"]
           image_name = os.environ["IMAGE_NAME"]
@@ -521,7 +571,7 @@ jobs:
 
               candidate_id = f"{release_slug}-run-{run_id}-{run_attempt}-{variant}-{architecture}"
               expected_php_reference = (
-                  f"{php_image_name}:php-8.5.12-ubuntu{variants[variant]}-candidate-{candidate_id}"
+                  f"{php_image_name}:php-{php_version}-ubuntu{variants[variant]}-candidate-{candidate_id}"
               )
               expected_image_reference = f"{image_name}:candidate-{candidate_id}"
               for image_key, expected_reference in (
@@ -720,19 +770,20 @@ jobs:
                   "${immutable_target}@${immutable_digest}"
           }
 
-          for variant in 2204 2404 2604; do
+          for variant in 2204 2404 2604 2610; do
               case "${variant}" in
                   2204) ubuntu_version=22.04 ;;
                   2404) ubuntu_version=24.04 ;;
                   2604) ubuntu_version=26.04 ;;
+                  2610) ubuntu_version=26.10 ;;
               esac
               plan_immutable_manifest \
-                  "${PHP_ARTIFACT_IMAGE_NAME}:8.5.12-ubuntu${ubuntu_version}-r1-${RELEASE_TAG}" \
+                  "${PHP_ARTIFACT_IMAGE_NAME}:${PHP_VERSION}-ubuntu${ubuntu_version}-r1-${RELEASE_TAG}" \
                   "promotion-inputs/php-${variant}.refs" \
                   "${PHP_ARTIFACT_IMAGE_NAME}:promotion-plan-${RUN_ID}-${RUN_ATTEMPT}-php-${variant}"
           done
 
-          for variant in 2204 2404 2604; do
+          for variant in 2204 2404 2604 2610; do
               plan_immutable_manifest \
                   "${IMAGE_NAME}:${RELEASE_TAG}-${variant}-php8.5" \
                   "promotion-inputs/lamp-${variant}.refs" \
@@ -767,8 +818,9 @@ jobs:
               echo "This release is not GitHub's current latest release; skipping convenience aliases."
               exit 0
           fi
-          for variant in 2204 2404 2604; do
+          for variant in 2204 2404 2604 2610; do
               immutable_target="${IMAGE_NAME}:${RELEASE_TAG}-${variant}-php8.5"
               publish_alias "${IMAGE_NAME}:latest-${variant}-php8.5" "${immutable_target}"
           done
+          # "latest" follows the newest LTS, never an interim Ubuntu release.
           publish_alias "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${RELEASE_TAG}-2604-php8.5"

@@ -7,7 +7,9 @@ if (!isset($_GET['server']) || $_GET['server'] === '') {
     $_GET['server'] = 'localhost';
 }
 
-if (isset($_POST['auth']['server']) && $_POST['auth']['server'] === '') {
+// Only a login form submits auth[]. Never create it for other POST requests:
+// Adminer would treat SQL execution and exports as a new login (issue #146).
+if (is_array($_POST['auth'] ?? null) && ($_POST['auth']['server'] ?? '') === '') {
     $_POST['auth']['server'] = 'localhost';
 }
 

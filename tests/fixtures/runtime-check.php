@@ -58,6 +58,52 @@ $passed = report_check('mbstring', static function (): bool {
     return mb_strlen('😀 café', 'UTF-8') === 6 && mb_strtoupper('é', 'UTF-8') === 'É';
 }) && $passed;
 
+$passed = report_check('intl', static function (): bool {
+    $formatter = new NumberFormatter('de_DE', NumberFormatter::DECIMAL);
+    return $formatter->format(1234.5) === '1.234,5'
+        && Normalizer::normalize("e\u{301}") === "\u{e9}"
+        && transliterator_transliterate('Any-Latin; Latin-ASCII', 'Žluťoučký') === 'Zlutoucky';
+}) && $passed;
+
+$passed = report_check('bcmath', static fn (): bool => bcadd('0.1', '0.2', 1) === '0.3') && $passed;
+
+$passed = report_check('gmp', static fn (): bool => gmp_strval(gmp_pow(2, 100)) === '1267650600228229401496703205376') && $passed;
+
+$passed = report_check('sodium', static function (): bool {
+    $key = sodium_crypto_secretbox_keygen();
+    $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+    return sodium_crypto_secretbox_open(sodium_crypto_secretbox('secret', $nonce, $key), $nonce, $key) === 'secret';
+}) && $passed;
+
+$passed = report_check('soap', static fn (): bool => (new SoapClient(null, ['location' => 'http://127.0.0.1/', 'uri' => 'urn:x'])) instanceof SoapClient) && $passed;
+
+$passed = report_check('exif', static fn (): bool => exif_tagname(0x0110) === 'Model') && $passed;
+
+$passed = report_check('gettext', static fn (): bool => gettext('untranslated') === 'untranslated') && $passed;
+
+$passed = report_check('image-formats', static function (): bool {
+    foreach (['imagejpeg', 'imagewebp', 'imagepng'] as $encoder) {
+        ob_start();
+        $encoder(imagecreatetruecolor(2, 3));
+        if (imagesx(imagecreatefromstring(ob_get_clean())) !== 2) {
+            return false;
+        }
+    }
+    return (bool) (gd_info()['FreeType Support'] ?? false);
+}) && $passed;
+
+// Ubuntu releases ship different OpenSSL major versions, so exercise PHP's use
+// of the library offline: key generation, signing and a certificate round trip.
+$passed = report_check('https-stack', static function (): bool {
+    $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+    $request = openssl_csr_new(['commonName' => 'localhost'], $key);
+    $certificate = openssl_csr_sign($request, null, $key, 1);
+    return openssl_sign('payload', $signature, $key, OPENSSL_ALGO_SHA256)
+        && openssl_verify('payload', $signature, $certificate, OPENSSL_ALGO_SHA256) === 1
+        && in_array('https', curl_version()['protocols'], true)
+        && in_array('tls', stream_get_transports(), true);
+}) && $passed;
+
 $passed = report_check('xml', static function (): bool {
     $xml = simplexml_load_string('<root><item>✓</item></root>');
     return $xml !== false && (string) $xml->item === '✓';

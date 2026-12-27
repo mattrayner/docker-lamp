@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # Image component versions are pinned with checksums in versions.env and the
+  # Dockerfiles, so only the workflow actions are updated automatically.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

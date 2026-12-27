@@ -1,3 +1,31 @@
+# Unreleased
+
+## Images and runtime
+
+- Add an Ubuntu 26.10 image. `latest` stays on Ubuntu 26.04 LTS.
+- Update PHP to 8.5.14, APCu to 5.2.0, Composer to 2.11.4, and Adminer to 6.3.4.
+- Add the PHP extensions `bcmath`, `calendar`, `exif`, `gettext`, `gmp`, `intl`, `pcntl`, `soap`, `sockets`, and `sodium`.
+- Add a health check. `docker-lamp-healthcheck` confirms that Apache and MySQL both answer, without credentials or running application code.
+- Remove MySQL's debug server, static libraries, headers, and symbols to make the images smaller.
+- Verify MySQL, APCu, and Xdebug downloads with SHA-256. MySQL previously used MD5, and the extensions were not checked.
+
+## Fixes
+
+- Fix Adminer redirecting SQL commands and exports to the login page ([#146](https://github.com/mattrayner/docker-lamp/issues/146), [#147](https://github.com/mattrayner/docker-lamp/pull/147)). Thanks to [@sjc08](https://github.com/sjc08).
+- Remove `MYSQL_ADMIN_PASS`, `MYSQL_USER_PASS`, and their `_FILE` forms from the environment on every start. Previously PHP could read the admin password from its environment after a restart, and from PID 1 at any time. PHP still shares a user with MySQL, so this is not full isolation. An application that read these variables must use its own configuration.
+- Stop promptly when `docker stop` arrives during first-run initialization, instead of waiting to be killed. The volume is still marked as interrupted.
+- Reject invalid `PHP_UPLOAD_MAX_FILESIZE`, `PHP_POST_MAX_SIZE`, and `PHP_TIMEZONE` values, which could add unintended PHP settings.
+- Tolerate a leftover PID file while Supervisor restarts a service.
+- Honor `--build-arg PHP_VERSION` when building PHP. It was ignored.
+
+## Documentation and testing
+
+- Add a [settings and troubleshooting reference](docs/configuration.md), a [Compose starter](examples/compose), and [AGENTS.md](AGENTS.md) for contributors and AI agents.
+- Share one set of Apache, Adminer, and Supervisor files between variants, and record component versions in `versions.env`.
+- Run CI on pushes to `master` and weekly. It was configured for a branch that does not exist.
+- Test Adminer SQL and export, the health check, new extensions, credential handling across restarts, and stopping during initialization.
+- Add a readiness probe to the Kubernetes template. It needs an image released after 1.0.0.
+
 # 1.0.0
 
 ## Images and runtime

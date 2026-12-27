@@ -4,6 +4,7 @@ set -Eeuo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 "${SCRIPT_DIR}/test-compose-project-name.sh"
 "${SCRIPT_DIR}/test-kubernetes-manifest.sh"
+"${SCRIPT_DIR}/test-static.sh"
 # shellcheck source=_helpers.sh
 source "${SCRIPT_DIR}/_helpers.sh"
 
@@ -14,7 +15,7 @@ start_fresh_stack
 
 for variant in "${VARIANTS[@]}"; do
     select_variant "${variant}"
-    echo "Testing Ubuntu ${OS_VERSION} / PHP 8.5 / MySQL 9.7 (${SERVICE})"
+    echo "Testing Ubuntu ${OS_VERSION} / PHP ${PHP_VERSION} / MySQL ${MYSQL_VERSION} (${SERVICE})"
 
     # Bounded readiness checks produce Compose diagnostics instead of allowing a
     # broken image startup to leave CI in an unbounded retry loop.
@@ -31,6 +32,7 @@ for variant in "${VARIANTS[@]}"; do
     test_php_runtime_dependencies
     test_no_php7
     test_supervisor
+    test_healthcheck
     test_mysql
     test_mysql_utf8mb4_and_restore
     test_xdebug_coverage

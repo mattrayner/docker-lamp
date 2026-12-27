@@ -10,6 +10,7 @@ mysql_validate_bind_address
 MYSQL_USE_NATIVE_AIO=$(validate_boolean MYSQL_USE_NATIVE_AIO 1)
 export MYSQL_USE_NATIVE_AIO
 validate_php_configuration
+validate_php_ini_values
 validate_apache_tls
 
 ensure_runtime_directory /run/lamp
@@ -32,6 +33,8 @@ rm -f /run/lamp/apache2/tls.conf /run/lamp/apache2/http-redirect.conf
 if [[ "${APACHE_TLS_ENABLED}" == 1 ]]; then
     cat > /run/lamp/apache2/http-redirect.conf <<'EOF'
 RewriteEngine On
+# The loopback-only health file must answer over plain HTTP.
+RewriteRule ^/docker-lamp-health$ - [L]
 # Native TLS is documented as a public 443 -> container 8443 mapping. Strip
 # any HTTP authority port so requests received on 80 or 8080 never redirect
 # clients back to an HTTP port. This does not trust forwarded headers.
@@ -88,13 +91,33 @@ EOF
 
 sed -i "s/__MYSQL_BIND_ADDRESS__/${MYSQL_BIND_ADDRESS}/" /run/mysql/docker-lamp.cnf
 
+stop_initialization() {
+    trap '' TERM INT
+    printf '%s\n' 'docker-lamp received a termination signal during MySQL initialization' >&2
+    if [[ -n "${init_pid}" ]]; then
+        kill -TERM "${init_pid}" 2>/dev/null || true
+        wait "${init_pid}" 2>/dev/null || true
+    fi
+    exit 143
+}
+
 mysql_state=$(mysql_data_state)
 case "${mysql_state}" in
     fresh)
         # Validate and materialize credentials before the first datadir write.
         mysql_preflight_first_run
         mysql_write_state initializing
-        if ! /usr/local/bin/mysql-init; then
+        # PID 1 ignores signals it has no handler for, and bash defers traps
+        # while a foreground child runs. Run initialization in the background
+        # so `docker stop` interrupts it instead of waiting for SIGKILL.
+        init_pid=''
+        trap 'stop_initialization' TERM INT
+        /usr/local/bin/mysql-init &
+        init_pid=$!
+        init_status=0
+        wait "${init_pid}" || init_status=$?
+        trap - TERM INT
+        if (( init_status != 0 )); then
             runtime_error 'MySQL initialization did not complete; preserving initializing lifecycle state'
         fi
         [[ "$(mysql_data_state)" == ready ]] \
@@ -111,48 +134,8 @@ case "${mysql_state}" in
         ;;
 esac
 
-/usr/bin/supervisord -c /etc/supervisor/supervisord.conf &
-supervisord_pid=$!
-/usr/local/bin/supervisor-watchdog &
-watchdog_pid=$!
-printf '%s\n' "${watchdog_pid}" > /run/lamp/runtime-watchdog.pid
-
-cleanup_in_progress=0
-
-cleanup() {
-    local requested_status=$1
-    local reason=$2
-    local deadline timed_out=0 final_status=${requested_status}
-
-    (( cleanup_in_progress == 0 )) || exit 1
-    cleanup_in_progress=1
-    trap - TERM INT
-    printf 'docker-lamp runtime cleanup: %s\n' "${reason}" >&2
-    kill -TERM "${watchdog_pid}" 2>/dev/null || true
-    kill -TERM "${supervisord_pid}" 2>/dev/null || true
-    # Supervisor stops apache2 (15 seconds) then mysqld (30 seconds). Keep a
-    # margin above that ordered 45-second budget while retaining a hard bound.
-    deadline=$((SECONDS + 60))
-    while { kill -0 "${supervisord_pid}" 2>/dev/null || kill -0 "${watchdog_pid}" 2>/dev/null; } \
-        && (( SECONDS < deadline )); do
-        sleep 1
-    done
-    if kill -0 "${supervisord_pid}" 2>/dev/null || kill -0 "${watchdog_pid}" 2>/dev/null; then
-        timed_out=1
-        printf 'docker-lamp runtime cleanup timed out; forcing process termination.\n' >&2
-        kill -KILL "${watchdog_pid}" 2>/dev/null || true
-        kill -KILL "${supervisord_pid}" 2>/dev/null || true
-    fi
-    wait "${watchdog_pid}" 2>/dev/null || true
-    wait "${supervisord_pid}" 2>/dev/null || true
-    (( timed_out == 0 )) || exit 1
-    [[ ! -e /run/lamp/mysql-stop-failed ]] || final_status=1
-    exit "${final_status}"
-}
-
-trap 'cleanup 0 "received termination signal"' TERM INT
-set +e
-wait -n "${supervisord_pid}" "${watchdog_pid}"
-status=$?
-set -e
-cleanup 1 "critical runtime process exited with status ${status}"
+# Services never need the bootstrap credentials. `unset` would hide them from
+# getenv() but leave them in /proc/1/environ, which PHP can read because it runs
+# as the same user. Replacing this process gives PID 1 a clean environment.
+exec env -u MYSQL_ADMIN_PASS -u MYSQL_ADMIN_PASS_FILE -u MYSQL_USER_PASS -u MYSQL_USER_PASS_FILE \
+    /usr/local/lib/docker-lamp/run-services.sh

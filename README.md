@@ -4,8 +4,8 @@ Docker-LAMP runs Apache, MySQL, and PHP together in one container. You keep
 your application files on your computer and share that folder with the
 container at `/app`. Docker manages a separate storage area for your database.
 
-The images use PHP 8.5.12 and MySQL 9.7 LTS, with a choice of Ubuntu
-22.04, 24.04, or 26.04. Each image supports Intel/AMD processors (`amd64`)
+The images use PHP 8.5.14 and MySQL 9.7.4 LTS, with a choice of Ubuntu
+22.04, 24.04, 26.04, or 26.10. Each image supports Intel/AMD processors (`amd64`)
 and ARM processors (`arm64`, including Apple silicon). It includes
 [Composer](https://getcomposer.org/) for PHP dependencies and
 [Adminer](https://www.adminer.org/) for managing databases in your browser.
@@ -16,7 +16,8 @@ and ARM processors (`arm64`, including Apple silicon). It includes
 - [Using the image](#using-the-image)
   - [Running without root](#running-without-root)
   - [macOS and Windows](#macos-and-windows)
-- [Application examples](examples/README.md)
+- [Compose starter](#with-docker-compose) and [application examples](examples/README.md)
+- [Settings, ports, and troubleshooting reference](docs/configuration.md)
 - [MySQL databases](#mysql-databases)
 - [PHP configuration](#php-configuration)
 - [HTTPS](#https)
@@ -26,20 +27,29 @@ and ARM processors (`arm64`, including Apple silicon). It includes
 
 ## Image versions
 
-The tags below are not yet published. To build and test locally, follow
-the [development instructions](#development).
-
 | Tag | Ubuntu | PHP | MySQL |
 | --- | --- | --- | --- |
-| `mattrayner/lamp:latest-2204-php8.5` | 22.04 LTS | 8.5.12 | 9.7 LTS |
-| `mattrayner/lamp:latest-2404-php8.5` | 24.04 LTS | 8.5.12 | 9.7 LTS |
-| `mattrayner/lamp:latest-2604-php8.5` | 26.04 LTS | 8.5.12 | 9.7 LTS |
+| `mattrayner/lamp:latest-2204-php8.5` | 22.04 LTS | 8.5.14 | 9.7.4 LTS |
+| `mattrayner/lamp:latest-2404-php8.5` | 24.04 LTS | 8.5.14 | 9.7.4 LTS |
+| `mattrayner/lamp:latest-2604-php8.5` | 26.04 LTS | 8.5.14 | 9.7.4 LTS |
+| `mattrayner/lamp:latest-2610-php8.5` | 26.10 | 8.5.14 | 9.7.4 LTS |
 
-Use the full PHP 8.5 tag rather than `latest` or a generic Ubuntu tag.
-PHP 8.5.12 is the minimum supported version. Images for other PHP generations
-are unsupported, even if their tags are still available on Docker Hub.
+This table describes the current source. The 26.10 image and the versions
+above reach Docker Hub with the first release after 1.0.0; until then the
+published 22.04, 24.04, and 26.04 tags contain older 8.5 and tool versions.
 
-Adminer 6.1.2 is included for database administration at `/adminer/`.
+Choose an LTS release unless you need newer Ubuntu packages: Ubuntu 26.10 is
+an interim release supported until July 2027.
+
+Use the full PHP 8.5 tag rather than `latest` or a generic Ubuntu tag. To pin
+a release, use `mattrayner/lamp:1.0.0-2404-php8.5`. Images for other PHP
+generations are unsupported, even if their tags are still available on
+Docker Hub.
+
+Each image includes Composer 2.11.4 and Adminer 6.3.4, which serves database
+administration at `/adminer/`. The PHP extensions cover common CMS and
+framework needs, including `gd`, `intl`, `bcmath`, `exif`, `soap`, `sodium`,
+and `zip`. See the [full list](docs/configuration.md#php-extensions).
 
 ## Using the image
 
@@ -113,6 +123,12 @@ and run the small write test there before using uploads or cache folders.
 Don't copy Linux ownership or permission commands onto macOS or Windows
 without checking which filesystem they apply to.
 
+### With Docker Compose
+
+Copy [`examples/compose`](examples/compose) for a ready-to-edit project with
+an app folder, a database volume, and a health check. Follow the notes at the
+top of its `compose.yaml` to set a password and start it.
+
 ### On the command line
 
 1. Put your PHP files in an `app` directory (folder). To try the image in
@@ -148,6 +164,9 @@ without checking which filesystem they apply to.
    ```bash
    docker logs docker-lamp
    ```
+
+Images released after 1.0.0 also report their own health. `docker ps` shows
+`healthy` once Apache and MySQL both answer.
 
 This publishes the site only on your own machine. Apache uses port `8080`
 inside the container; to use a different host port, change the middle number
@@ -244,6 +263,10 @@ For a password stored in a mounted file, set `MYSQL_ADMIN_PASS_FILE` instead
 of `MYSQL_ADMIN_PASS`. The file must contain one non-empty line and be
 readable by `1000:1000`. Use one setting or the other, not both, and keep
 password files out of version control.
+
+The password settings are removed before Apache starts, so PHP code cannot
+read them with `getenv()`. Give your application its own database credentials
+in its configuration file.
 
 ### Adminer
 
@@ -404,7 +427,20 @@ it; the image does not repair volume ownership.
 You'll need Docker with [Buildx](https://docs.docker.com/build/) to build the
 images and [Compose](https://docs.docker.com/compose/) to run the test
 containers together. After downloading or cloning this repository, open a
-terminal in its directory, choose your processor type, and run the tests:
+terminal in its directory and run the tests:
+
+```bash
+make static               # Seconds. Needs no Docker.
+make test VARIANTS=2404   # Build and test one Ubuntu variant.
+make test                 # Build and test every variant.
+```
+
+[AGENTS.md](AGENTS.md) describes the repository layout, the rules changes
+must keep, and how to update a component or add an Ubuntu release. It is
+written for contributors and AI coding agents alike.
+
+Make detects your processor type. To call the runner directly, set it
+yourself:
 
 ```bash
 export DOCKER_DEFAULT_PLATFORM=linux/amd64  # Use linux/arm64 on an ARM machine.
@@ -452,10 +488,10 @@ your release tag):
 ```bash
 RELEASE_TAG=v1.2.3
 docker buildx build --platform linux/amd64,linux/arm64 --target artifact \
-  --build-arg UBUNTU_VERSION=22.04 --build-arg PHP_VERSION=8.5.12 \
-  -f php-builder/Dockerfile -t mattrayner/lamp-php:8.5.12-ubuntu22.04-r1-${RELEASE_TAG} --push .
+  --build-arg UBUNTU_VERSION=22.04 --build-arg PHP_VERSION=8.5.14 \
+  -f php-builder/Dockerfile -t mattrayner/lamp-php:8.5.14-ubuntu22.04-r1-${RELEASE_TAG} --push .
 
-docker build --build-arg PHP_ARTIFACT_IMAGE=mattrayner/lamp-php:8.5.12-ubuntu22.04-r1-${RELEASE_TAG} \
+docker build --build-arg PHP_ARTIFACT_IMAGE=mattrayner/lamp-php:8.5.14-ubuntu22.04-r1-${RELEASE_TAG} \
   -f 2204/Dockerfile -t mattrayner/lamp:latest-2204-php8.5 .
 ```
 
