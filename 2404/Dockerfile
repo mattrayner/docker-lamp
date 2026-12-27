@@ -74,6 +74,8 @@ RUN apt-get update \
         libssl3t64 \
         libtinfo6 \
         libwebp7 \
+        libwebpdemux2 \
+        libwebpmux3 \
         libxml2 \
         libzip4t64 \
         openssl \
