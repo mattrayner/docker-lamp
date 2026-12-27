@@ -4,6 +4,10 @@ set -euo pipefail
 # shellcheck source=lib.sh
 source /usr/local/lib/docker-lamp/runtime.sh
 
+# First-run setup tightens the umask for its credential files. Services must get
+# the original back, or files PHP creates differ between first boot and restart.
+service_umask=$(umask)
+
 validate_rootless_runtime
 validate_apache_root
 mysql_validate_bind_address
@@ -137,5 +141,6 @@ esac
 # Services never need the bootstrap credentials. `unset` would hide them from
 # getenv() but leave them in /proc/1/environ, which PHP can read because it runs
 # as the same user. Replacing this process gives PID 1 a clean environment.
+umask "${service_umask}"
 exec env -u MYSQL_ADMIN_PASS -u MYSQL_ADMIN_PASS_FILE -u MYSQL_USER_PASS -u MYSQL_USER_PASS_FILE \
     /usr/local/lib/docker-lamp/run-services.sh

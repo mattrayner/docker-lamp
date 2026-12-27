@@ -13,6 +13,7 @@
 
 - Fix Adminer redirecting SQL commands and exports to the login page ([#146](https://github.com/mattrayner/docker-lamp/issues/146), [#147](https://github.com/mattrayner/docker-lamp/pull/147)). Thanks to [@sjc08](https://github.com/sjc08).
 - Remove `MYSQL_ADMIN_PASS`, `MYSQL_USER_PASS`, and their `_FILE` forms from the environment on every start. Previously PHP could read the admin password from its environment after a restart, and from PID 1 at any time. PHP still shares a user with MySQL, so this is not full isolation. An application that read these variables must use its own configuration.
+- Give files that PHP creates the same permissions after the first boot as after a restart. They were private to the container user (`0600`) until the container restarted.
 - Stop promptly when `docker stop` arrives during first-run initialization, instead of waiting to be killed. The volume is still marked as interrupted.
 - Reject invalid `PHP_UPLOAD_MAX_FILESIZE`, `PHP_POST_MAX_SIZE`, and `PHP_TIMEZONE` values, which could add unintended PHP settings.
 - Tolerate a leftover PID file while Supervisor restarts a service.

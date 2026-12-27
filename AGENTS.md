@@ -28,7 +28,7 @@ with Buildx and Compose.
 
 | Command | What it does |
 | --- | --- |
-| `bash -n runtime/*.sh tests/*.sh` | Shell syntax check |
+| `bash -n FILE` | Syntax check of one shell script |
 | `make static` | Checks versions and variant lists against `versions.env`, shell syntax, and ShellCheck if installed. No Docker needed |
 | `make test VARIANTS=2404` | Builds PHP and the image, then runs the integration suite for one variant |
 | `make test` | Integration suite for all variants |

@@ -250,6 +250,9 @@ run_credential_environment_fixture() {
             done
         ' || fail "${container} kept a MySQL password in PID 1 or Apache on the ${boot} boot"
         docker exec "${container}" docker-lamp-healthcheck >/dev/null
+        # Files PHP creates must not depend on whether this was the first boot.
+        docker exec "${container}" grep -Eq '^Umask:[[:space:]]+0022$' /proc/1/status \
+            || fail "${container} runs services with a restrictive umask on the ${boot} boot"
     done
     docker rm --force --volumes "${container}" >/dev/null
 }

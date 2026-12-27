@@ -140,7 +140,8 @@ dumps. Adminer is at `/adminer/`.
 `apcu` `bcmath` `calendar` `curl` `exif` `gd` `gettext` `gmp` `intl`
 `mbstring` `mysqli` `openssl` `pcntl` `pdo_mysql` `pdo_sqlite` `soap`
 `sockets` `sodium` `sqlite3` `xml` `zip` and OPcache, along with PHP's
-default extensions. `xdebug` is included but not loaded unless
+default extensions. `pcntl` works only on the command line, not in web
+requests. `xdebug` is included but not loaded unless
 `XDEBUG_ENABLED=1`.
 
 ## Health status

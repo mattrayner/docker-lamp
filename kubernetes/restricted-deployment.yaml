@@ -51,6 +51,8 @@ spec:
               containerPort: 8080
               protocol: TCP
           # Keep the Pod out of the Service until Apache and MySQL both answer.
+          # Needs an image released after 1.0.0. Remove this probe for 1.0.0,
+          # which has no docker-lamp-healthcheck, or the Pod never gets ready.
           # There is deliberately no startup or liveness probe: restarting a Pod
           # during first-run initialization leaves the volume marked as
           # interrupted, and the image already exits if a service dies.
