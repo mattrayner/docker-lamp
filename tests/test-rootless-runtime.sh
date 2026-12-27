@@ -530,12 +530,14 @@ run_mysql_lifecycle_fixture() {
 }
 
 run_mysql_bind_fixture() {
+    # The client uses a fixed alias on this project's own network, because a
+    # container name can exceed the 63 characters allowed in a hostname.
     local container peer_result
     container=$(rootless_resource_name "bind-${SERVICE}")
 
     docker rm --force "${container}" >/dev/null 2>&1 || true
     restricted_run "${container}" --tmpfs /var/lib/mysql:uid=1000,gid=1000,mode=0750 \
-        --network "${COMPOSE_NETWORK}" --network-alias "${container}" \
+        --network "${COMPOSE_NETWORK}" --network-alias bind-target \
         -e MYSQL_BIND_ADDRESS=0.0.0.0 -e MYSQL_ADMIN_PASS=phase2-bind-password \
         -e MYSQL_USER_NAME=app -e MYSQL_USER_DB=appdb -e MYSQL_USER_PASS=phase2-app-password
     wait_for_direct_service "${container}"
@@ -543,7 +545,7 @@ run_mysql_bind_fixture() {
         --skip-column-names --batch --execute "SELECT Host FROM mysql.user WHERE User = 'app'" | match -Fxq '%'
     peer_result=$(docker run --rm --network "${COMPOSE_NETWORK}" --entrypoint mysql \
         -e MYSQL_PWD=phase2-app-password "$(runtime_test_image)" \
-        --protocol=TCP -h "${container}" -P 3306 -uapp --connect-timeout=5 --skip-column-names --batch --execute 'SELECT 1')
+        --protocol=TCP -h bind-target -P 3306 -uapp --connect-timeout=5 --skip-column-names --batch --execute 'SELECT 1')
     [[ "${peer_result}" == 1 ]] || fail "${container} did not allow explicit non-loopback peer access"
     docker exec "${container}" bash -ec '
         grep -Fx "bind-address = 0.0.0.0" /run/mysql/docker-lamp.cnf

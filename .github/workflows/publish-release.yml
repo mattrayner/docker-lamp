@@ -77,7 +77,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       TEST_PHP_BRANCH: ${{ matrix.php_branch }}
-      TEST_COMPOSE_PROJECT: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.version }}-php${{ matrix.php_slug }}-${{ matrix.architecture }}
+      TEST_COMPOSE_PROJECT: ci-${{ matrix.version }}-php${{ matrix.php_slug }}-${{ matrix.architecture }}
 
     steps:
       - name: Check out source
@@ -311,7 +311,7 @@ jobs:
       PHP_ARTIFACT_IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/lamp-php
       PHP_VERSION: ${{ matrix.php_version }}
       TEST_PHP_BRANCH: ${{ matrix.php_branch }}
-      TEST_COMPOSE_PROJECT: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.version }}-php${{ matrix.php_slug }}-${{ matrix.architecture }}
+      TEST_COMPOSE_PROJECT: ci-${{ matrix.version }}-php${{ matrix.php_slug }}-${{ matrix.architecture }}
 
     steps:
       - name: Check out release tag
