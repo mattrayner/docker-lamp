@@ -54,7 +54,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PHP_INI_SCAN_DIR=/opt/php/etc/conf.d:/run/lamp/php/conf.d \
     PATH=/usr/local/bin:/opt/php/bin:${PATH}
 
+# Upgrade first: security fixes reach the Ubuntu archive before the base image.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         apache2 \
         ca-certificates \

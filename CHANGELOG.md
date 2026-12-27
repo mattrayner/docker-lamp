@@ -1,6 +1,7 @@
 # 1.2.1
 
 - Publish images without exceeding Docker Hub's rate limit, and allow a failed publish to be repeated. The 1.2.0 images were never published; 1.2.1 includes all of its changes.
+- Install Ubuntu's security updates for the packages that come with the base image.
 
 # 1.2.0
 
