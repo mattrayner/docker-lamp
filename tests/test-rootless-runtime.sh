@@ -44,8 +44,9 @@ rootless_resource_name() {
 # Fixtures pre-provision host storage for the fixed runtime UID, and MySQL
 # writes UID 1000-owned files into it. When the host user differs (as on CI
 # runners), sticky /tmp blocks removal, so return ownership before deleting.
+# With a rootless Docker daemon, the host user is container UID 0 instead.
 remove_fixture_paths() {
-    local entry index=0
+    local entry owner index=0
     local -a mounts=() targets=()
     for entry in "$@"; do
         [[ -e "${entry}" ]] || continue
@@ -54,8 +55,10 @@ remove_fixture_paths() {
         index=$((index + 1))
     done
     if ((${#targets[@]} > 0)); then
+        owner="$(id -u):$(id -g)"
+        [[ "$(docker info --format '{{.SecurityOptions}}')" != *name=rootless* ]] || owner=0:0
         docker run --rm --user 0:0 --entrypoint /bin/chown "${mounts[@]}" \
-            "$(runtime_test_image)" -R "$(id -u):$(id -g)" "${targets[@]}" >/dev/null
+            "$(runtime_test_image)" -R "${owner}" "${targets[@]}" >/dev/null
     fi
     rm -rf -- "$@"
 }
@@ -252,7 +255,7 @@ run_credential_environment_fixture() {
 }
 
 run_invalid_php_values_fixture() {
-    local setting
+    local setting output
     # Unusual but valid values must keep working.
     web_exec env PHP_POST_MAX_SIZE=0 PHP_UPLOAD_MAX_FILESIZE=64m PHP_TIMEZONE=Etc/GMT+1 bash -c \
         'source /usr/local/lib/docker-lamp/runtime.sh; validate_php_ini_values' \
@@ -265,10 +268,11 @@ run_invalid_php_values_fixture() {
     )
 
     for setting in "${invalid[@]}"; do
-        if web_exec env "${setting}" /run.sh >/dev/null 2>&1; then
+        # Capture first: under pipefail the expected failure would hide a match.
+        if output=$(web_exec env "${setting}" /run.sh 2>&1); then
             fail "${SERVICE} accepted an invalid ${setting%%=*}"
         fi
-        web_exec env "${setting}" /run.sh 2>&1 | grep -q "runtime error: ${setting%%=*}" \
+        [[ "${output}" == *"runtime error: ${setting%%=*}"* ]] \
             || fail "${SERVICE} did not name ${setting%%=*} in its error"
     done
 }
@@ -291,7 +295,7 @@ run_docker_stop_during_init_fixture() {
         --mount "type=bind,src=${fixture_root},dst=/docker-entrypoint-initdb.d,readonly" \
         -e "MYSQL_ADMIN_PASS=stop-during-init-password-${SERVICE}"
     for ((attempt = 1; attempt <= 60; attempt++)); do
-        docker logs "${container}" 2>&1 | grep -q import-started && break
+        [[ "$(docker logs "${container}" 2>&1)" != *import-started* ]] || break
         sleep 1
     done
     (( attempt <= 60 )) || fail "${container} did not reach the slow import"

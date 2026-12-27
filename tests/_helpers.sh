@@ -19,6 +19,8 @@ test_compose_project() {
 
 compose_project=$(test_compose_project) || exit $?
 readonly COMPOSE_PROJECT="${compose_project}"
+# shellcheck disable=SC2034  # Used by test-rootless-runtime.sh.
+readonly COMPOSE_NETWORK="${COMPOSE_PROJECT}_default"
 # shellcheck source=../versions.env
 source "${PROJECT_ROOT}/versions.env"
 read -r -a DEFAULT_VARIANTS <<<"${VARIANTS}"
@@ -438,7 +440,7 @@ test_healthcheck() {
     echo "Checking the container health check"
     wait_for "${SERVICE} Docker health status" container_health
     [[ "$(web_exec docker-lamp-healthcheck)" == healthy ]] || fail "health check did not report healthy"
-    ! compose logs --no-color "${SERVICE}" | grep -q 'GET /docker-lamp-health' \
+    [[ "$(compose logs --no-color "${SERVICE}")" != *'GET /docker-lamp-health'* ]] \
         || fail "health checks are written to the access log"
     resolve_web_port
     [[ "$(curl --silent --output /dev/null --write-out '%{http_code}' \
