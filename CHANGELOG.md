@@ -1,4 +1,4 @@
-# Unreleased
+# 1.1.0
 
 ## Images and runtime
 
@@ -27,7 +27,7 @@
 - Run CI on pushes to `master` and weekly. It was configured for a branch that does not exist.
 - Explain extensionless URLs with `.htaccess` rewrite rules, and test them ([#109](https://github.com/mattrayner/docker-lamp/issues/109)).
 - Test Adminer SQL and export, the health check, new extensions, credential handling across restarts, and stopping during initialization.
-- Add a readiness probe to the Kubernetes template. It needs an image released after 1.0.0.
+- Add a readiness probe to the Kubernetes template. It needs image 1.1.0 or later.
 
 # 1.0.0
 

@@ -35,15 +35,11 @@ and ARM processors (`arm64`, including Apple silicon). It includes
 | `mattrayner/lamp:latest-2604-php8.5` | 26.04 LTS | 8.5.14 | 9.7.4 LTS |
 | `mattrayner/lamp:latest-2610-php8.5` | 26.10 | 8.5.14 | 9.7.4 LTS |
 
-This table describes the current source. The 26.10 image and the versions
-above reach Docker Hub with the first release after 1.0.0; until then the
-published 22.04, 24.04, and 26.04 tags contain older 8.5 and tool versions.
-
 Choose an LTS release unless you need newer Ubuntu packages: Ubuntu 26.10 is
 an interim release supported until July 2027.
 
 Use the full PHP 8.5 tag rather than `latest` or a generic Ubuntu tag. To pin
-a release, use `mattrayner/lamp:1.0.0-2404-php8.5`. Images for other PHP
+a release, use `mattrayner/lamp:1.1.0-2404-php8.5`. Images for other PHP
 generations are unsupported, even if their tags are still available on
 Docker Hub.
 
@@ -166,7 +162,7 @@ top of its `compose.yaml` to set a password and start it.
    docker logs docker-lamp
    ```
 
-Images released after 1.0.0 also report their own health. `docker ps` shows
+Images from 1.1.0 onwards also report their own health. `docker ps` shows
 `healthy` once Apache and MySQL both answer.
 
 This publishes the site only on your own machine. Apache uses port `8080`

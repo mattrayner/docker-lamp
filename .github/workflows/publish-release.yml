@@ -35,6 +35,7 @@ jobs:
   static:
     # Catch version and shell mistakes in seconds, before the image builds.
     if: github.event_name != 'release' || github.event.release.prerelease
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
@@ -55,10 +56,8 @@ jobs:
     if: github.event_name != 'release' || github.event.release.prerelease
     strategy:
       fail-fast: false
-      # Each job owns a runner and Compose project. Keep only the two native
-      # runners active at once so the rootless MySQL fixtures cannot contend
-      # for a host's native-AIO allocation.
-      max-parallel: 2
+      # Each job has its own hosted runner, so jobs cannot contend for a host's
+      # native-AIO allocation. On shared self-hosted runners, set max-parallel.
       matrix:
         include:
           - version: '2204'
@@ -93,6 +92,7 @@ jobs:
             runner: ubuntu-24.04-arm
             platform: linux/arm64
             architecture: arm64
+    timeout-minutes: 60
     runs-on: ${{ matrix.runner }}
     env:
       TEST_COMPOSE_PROJECT: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.version }}-${{ matrix.architecture }}
@@ -122,6 +122,7 @@ jobs:
     # path for PRs, pushes, manual runs, or prereleases.
     needs: integration
     if: github.event_name != 'release' || github.event.release.prerelease
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
       KIND_CLUSTER: docker-lamp-restricted-ci
@@ -315,9 +316,6 @@ jobs:
     if: github.event_name == 'release' && !github.event.release.prerelease
     strategy:
       fail-fast: false
-      # Keep native candidate test environments isolated for the rootless
-      # runtime suite's native-AIO fixture as well.
-      max-parallel: 2
       matrix:
         include:
           - version: '2204'
@@ -360,6 +358,7 @@ jobs:
             runner: ubuntu-24.04-arm
             platform: linux/arm64
             architecture: arm64
+    timeout-minutes: 90
     runs-on: ${{ matrix.runner }}
     env:
       IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/lamp
@@ -489,6 +488,7 @@ jobs:
     # promotion starts. PR, push, manual, and prerelease events cannot publish.
     needs: candidate
     if: github.event_name == 'release' && !github.event.release.prerelease && needs.candidate.result == 'success'
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     concurrency:
       # Serialize all Docker Hub promotions so an older release cannot race a

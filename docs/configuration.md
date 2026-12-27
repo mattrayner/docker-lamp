@@ -11,16 +11,15 @@ This page describes the source in this repository. Tags:
 - `mattrayner/lamp:latest-2204-php8.5`, `latest-2404-php8.5`,
   `latest-2604-php8.5`, and `latest` (same as 26.04, the newest LTS).
 - `mattrayner/lamp:latest-2610-php8.5` (Ubuntu 26.10, an interim release
-  supported until July 2027). This tag is not published until the next
-  release.
-- Versioned tags such as `mattrayner/lamp:1.0.0-2404-php8.5`.
+  supported until July 2027), from 1.1.0.
+- Versioned tags such as `mattrayner/lamp:1.1.0-2404-php8.5`.
 
-The `1.0.0` images are older than this page. They ship an earlier PHP 8.5
+The `1.0.0` images differ from this page. They ship an earlier PHP 8.5
 patch release, Composer 2.10.3 and Adminer 6.1.2, have fewer PHP extensions,
 have no health check,
 do not validate the `PHP_*` size and timezone values, and keep the MySQL
 password variables in the Apache and PHP environment on restarts after first
-initialization. Those differences end with the next release.
+initialization. Upgrade to 1.1.0 or later.
 
 Current source: PHP 8.5.14, MySQL 9.7.4 LTS, Composer 2.11.4, Adminer 6.3.4.
 Platforms: `linux/amd64` and `linux/arm64`.

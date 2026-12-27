@@ -30,8 +30,8 @@ manual duplicate Pods, and use an external fencing/operational recovery
 procedure when the storage backend or failure model can permit split brain.
 
 The readiness probe runs `docker-lamp-healthcheck`, so the Service sends no
-traffic until Apache and MySQL both answer. It needs an image released after
-1.0.0; remove the probe if you deploy 1.0.0. There is deliberately no startup
+traffic until Apache and MySQL both answer. It needs image
+1.1.0 or later; remove the probe if you deploy 1.0.0. There is deliberately no startup
 or liveness probe. Restarting a Pod during first-run initialization leaves
 its volume marked as interrupted, and the container already exits when a
 critical service stops.
