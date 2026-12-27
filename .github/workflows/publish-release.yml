@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name || inputs.ref || github.sha }}
 
@@ -99,7 +99,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Release builds must test the exact tag being published.
           ref: ${{ github.event.release.tag_name || inputs.ref || github.sha }}
@@ -131,7 +131,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name || inputs.ref || github.sha }}
 
@@ -146,7 +146,7 @@ jobs:
             --tag "${KUBERNETES_IMAGE}" .
 
       - name: Create a Restricted-admission kind cluster
-        uses: helm/kind-action@v1.12.0
+        uses: helm/kind-action@v1.15.2
         with:
           cluster_name: docker-lamp-restricted-ci
 
@@ -367,18 +367,18 @@ jobs:
 
     steps:
       - name: Check out release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name }}
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Define immutable candidate references
         id: references
@@ -396,7 +396,7 @@ jobs:
 
       - name: Build and publish native Ubuntu ${{ matrix.ubuntu_version }} PHP candidate
         id: build_php
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: php-builder/Dockerfile
@@ -412,7 +412,7 @@ jobs:
 
       - name: Build and publish native Ubuntu ${{ matrix.version }} final candidate
         id: build_final
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.version }}/Dockerfile
@@ -470,7 +470,7 @@ jobs:
           PY
 
       - name: Upload candidate metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: candidate-metadata-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.version }}-${{ matrix.architecture }}
           path: candidate-metadata.json
@@ -507,7 +507,7 @@ jobs:
       # Keep artifact directories separate: every matrix artifact contains a
       # candidate-metadata.json file with the same basename.
       - name: Download candidate metadata
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: candidate-metadata-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: promotion-metadata
@@ -604,13 +604,13 @@ jobs:
           PY
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Create immutable release manifests and eligible aliases
         env:
