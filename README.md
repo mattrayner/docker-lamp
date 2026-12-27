@@ -16,6 +16,7 @@ and ARM processors (`arm64`, including Apple silicon). It includes
 - [Using the image](#using-the-image)
   - [Running without root](#running-without-root)
   - [macOS and Windows](#macos-and-windows)
+  - [Rewriting URLs with .htaccess](#rewriting-urls-with-htaccess)
 - [Application examples](examples/README.md)
 - [MySQL databases](#mysql-databases)
 - [PHP configuration](#php-configuration)
@@ -251,6 +252,36 @@ This is an alternative to the quick start, not a second server for the same
 data. Never run two containers against the same MySQL volume. The examples
 below use the quick-start container name, `docker-lamp`; substitute yours if
 you chose a different name.
+
+### Rewriting URLs with .htaccess
+
+Apache supports `.htaccess` rewrite rules. For a PHP site where `/about-us`
+should load `about-us.php`, put this in `app/.htaccess`:
+
+```apache
+Options -MultiViews
+RewriteEngine On
+RewriteRule ^([0-9a-z-]+)$ $1.php [NC]
+```
+
+If you use `APACHE_ROOT=/app/public`, put both `.htaccess` and `about-us.php`
+in `app/public/` instead. Edit the files on your computer; the container's
+read-only mount does not prevent those edits. If your CMS already supplies
+rewrite rules, keep those rather than replacing them with this simple example.
+
+`MultiViews` is Apache's automatic file-matching feature. When enabled, it
+can handle an extensionless request before your rewrite rule and return a
+404 even though the `.php` file works directly. This image disables it by
+default; `Options -MultiViews` also protects the rules if a custom Apache
+configuration enables it.
+
+Don't add `RewriteLog` or `RewriteLogLevel`: Apache 2.4 no longer supports
+them, and putting them in `.htaccess` causes a 500 error. To investigate a
+rewrite problem, temporarily set `LogLevel warn rewrite:trace3` in Apache's
+server or virtual-host configuration, **not** in `.htaccess`, and read the
+output with `docker logs CONTAINER`. Remove the trace setting afterwards;
+it is verbose, can slow requests, and may log sensitive URLs. See
+[Apache's rewrite logging guide](https://httpd.apache.org/docs/2.4/mod/mod_rewrite.html#logging).
 
 ## MySQL databases
 

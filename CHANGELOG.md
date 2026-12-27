@@ -25,6 +25,7 @@
 - Add a [settings and troubleshooting reference](docs/configuration.md), a [Compose starter](examples/compose), and [AGENTS.md](AGENTS.md) for contributors and AI agents.
 - Share one set of Apache, Adminer, and Supervisor files between variants, and record component versions in `versions.env`.
 - Run CI on pushes to `master` and weekly. It was configured for a branch that does not exist.
+- Explain extensionless URLs with `.htaccess` rewrite rules, and test them ([#109](https://github.com/mattrayner/docker-lamp/issues/109)).
 - Test Adminer SQL and export, the health check, new extensions, credential handling across restarts, and stopping during initialization.
 - Add a readiness probe to the Kubernetes template. It needs an image released after 1.0.0.
 

@@ -200,6 +200,61 @@ run_restricted_source_fixture() {
     remove_fixture_paths "${fixture_root}" "${state_root}"
 }
 
+run_rewrite_extensionless_fixture() {
+    local fixture_root container apache_root root_label rule_label rule rule_path query status
+    local -a rule_labels=(class nonspace literal)
+    local -a rules=(
+        'RewriteRule ^([0-9a-z-]+)$ $1.php [NC]'
+        'RewriteRule ^([^\ \.]+)$ $1.php [NC]'
+        'RewriteRule ^about-us$ about-us.php [NC]'
+    )
+
+    fixture_root=$(mktemp -d)
+    mkdir -p "${fixture_root}/public"
+    for apache_root in "${fixture_root}" "${fixture_root}/public"; do
+        printf '%s\n' \
+            '<?php header("Content-Type: text/plain"); echo "rewrite-sentinel query=" . ($_SERVER["QUERY_STRING"] ?? "") . PHP_EOL;' \
+            > "${apache_root}/about-us.php"
+        printf '%s\n' '<?php echo "rewrite-index" . PHP_EOL;' > "${apache_root}/index.php"
+    done
+    make_fixture_world_readable "${fixture_root}"
+
+    for apache_root in /app /app/public; do
+        case "${apache_root}" in
+            /app) root_label=app ;;
+            /app/public) root_label=public ;;
+            *) fail "unknown rewrite fixture root ${apache_root}" ;;
+        esac
+        rule_path="${fixture_root}${apache_root#/app}/.htaccess"
+
+        for rule_label in "${!rule_labels[@]}"; do
+            rule=${rules[rule_label]}
+            rm -f "${fixture_root}/.htaccess" "${fixture_root}/public/.htaccess"
+            # Do not override MultiViews here: this is a regression test for the
+            # image's actual DocumentRoot options, not a fixture-local policy.
+            printf '%s\n' 'RewriteEngine On' "${rule}" > "${rule_path}"
+            chmod 0644 "${rule_path}"
+            query="issue109-${root_label}-${rule_labels[rule_label]}"
+            container=$(rootless_resource_name "rewrite-${SERVICE}-${root_label}-${rule_labels[rule_label]}")
+
+            docker rm --force "${container}" >/dev/null 2>&1 || true
+            restricted_run "${container}" --tmpfs /var/lib/mysql:uid=1000,gid=1000,mode=0750 \
+                --mount "type=bind,src=${fixture_root},dst=/app,readonly" \
+                -e "APACHE_ROOT=${apache_root}" -e "MYSQL_ADMIN_PASS=rewrite-${root_label}-${rule_labels[rule_label]}-password"
+            wait_for_direct_service "${container}"
+            docker exec "${container}" curl --fail --silent --max-time 10 http://127.0.0.1:8080/about-us.php \
+                | match -Fxq 'rewrite-sentinel query='
+            docker exec "${container}" curl --fail --silent --max-time 10 "http://127.0.0.1:8080/about-us?${query}" \
+                | match -Fxq "rewrite-sentinel query=${query}"
+            status=$(docker exec "${container}" curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' \
+                http://127.0.0.1:8080/missing-path)
+            [[ "${status}" == 404 ]] || fail "${container} returned HTTP ${status} for a missing extensionless path"
+            docker rm --force "${container}" >/dev/null
+        done
+    done
+    remove_fixture_paths "${fixture_root}"
+}
+
 run_supervisor_restart_fixture() {
     local container
     container=$(rootless_resource_name "supervisor-restart-${SERVICE}")
@@ -907,6 +962,7 @@ for variant in "${VARIANTS[@]}"; do
     done
 
     run_restricted_source_fixture
+    run_rewrite_extensionless_fixture
     run_supervisor_restart_fixture
     run_denied_mount_fixture
     [[ "${variant}" == 2204 ]] && run_mysql_native_aio_configuration_fixture
