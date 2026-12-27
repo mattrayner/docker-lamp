@@ -48,8 +48,7 @@ For another PHP version, change the end of the tag, for example to `-php8.4`:
 | 8.5 | 8.5.14 | December 2029 |
 | 8.6 | 8.6.1 | December 2030 |
 
-This describes the current source. PHP 8.3, 8.4, and 8.6 reach Docker Hub
-with 1.2.0. Xdebug has no stable release for PHP 8.6 yet, so the 8.6 images
+PHP 8.3, 8.4, and 8.6 are available from 1.2.0. Xdebug has no stable release for PHP 8.6 yet, so the 8.6 images
 come without it.
 
 New PHP versions are added once released. A version is dropped in the first
@@ -61,7 +60,7 @@ an interim release supported until July 2027.
 
 Use a full tag with a PHP version rather than `latest`, which is Ubuntu 26.04
 with PHP 8.5 and will move to newer versions. To pin a release, use
-`mattrayner/lamp:1.1.0-2404-php8.5`.
+`mattrayner/lamp:1.2.0-2404-php8.5`.
 
 Each image includes Composer 2.11.4 and Adminer 6.3.4, which serves database
 administration at `/adminer/`. The PHP extensions cover common CMS and

@@ -19,7 +19,7 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends binutils ca-certificates curl xz-utils; \
     mysql_name="mysql-${MYSQL_VERSION}-linux-glibc2.28-${mysql_arch}"; \
-    curl -fsSL --retry 3 --output /tmp/mysql.tar.xz \
+    curl -fsSL --retry 5 --retry-all-errors --output /tmp/mysql.tar.xz \
         "https://cdn.mysql.com/Downloads/MySQL-${MYSQL_VERSION%.*}/${mysql_name}.tar.xz"; \
     echo "${mysql_sha256}  /tmp/mysql.tar.xz" | sha256sum -c -; \
     mkdir /opt/mysql; \
@@ -83,7 +83,7 @@ RUN apt-get update \
         zlib1g \
     && (getent group 1000 >/dev/null || groupadd --gid 1000 lamp) \
     && useradd --non-unique --uid 1000 --gid 1000 --home-dir /nonexistent --shell /usr/sbin/nologin lamp \
-    && curl -fsSL --retry 3 --output /tmp/composer.phar \
+    && curl -fsSL --retry 5 --retry-all-errors --output /tmp/composer.phar \
        https://getcomposer.org/download/2.11.4/composer.phar \
     && echo '564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de  /tmp/composer.phar' \
        | sha256sum -c - \
@@ -145,7 +145,7 @@ RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /
 
 RUN install -d -m 0755 /usr/local/share/adminer /usr/local/share/docker-lamp \
     && printf 'ok\n' > /usr/local/share/docker-lamp/health.txt \
-    && curl -fsSL --retry 3 --output /usr/local/share/adminer/adminer.php \
+    && curl -fsSL --retry 5 --retry-all-errors --output /usr/local/share/adminer/adminer.php \
        https://github.com/vrana/adminer/releases/download/v6.3.4/adminer-6.3.4-mysql.php \
     && echo '381360f0f04268ef271cd8a1c4f8e709c689e875381e3b94512a1bdd6d44daa2  /usr/local/share/adminer/adminer.php' \
        | sha256sum -c - \

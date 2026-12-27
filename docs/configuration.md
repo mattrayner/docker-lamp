@@ -13,7 +13,7 @@ This page describes the source in this repository. Tags:
 - `mattrayner/lamp:latest-2610-php8.5` (Ubuntu 26.10, an interim release
   supported until July 2027), from 1.1.0.
 - The same tags ending in `-php8.3`, `-php8.4` and `-php8.6`, from 1.2.0.
-- Versioned tags such as `mattrayner/lamp:1.1.0-2404-php8.5`.
+- Versioned tags such as `mattrayner/lamp:1.2.0-2404-php8.5`.
 
 The `1.0.0` images differ from this page. They ship an earlier PHP 8.5
 patch release, Composer 2.10.3 and Adminer 6.1.2, have fewer PHP extensions,
