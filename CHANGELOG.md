@@ -1,3 +1,7 @@
+# 1.2.1
+
+- Publish images without exceeding Docker Hub's rate limit, and allow a failed publish to be repeated. The 1.2.0 images were never published; 1.2.1 includes all of its changes.
+
 # 1.2.0
 
 - Add PHP 8.3, 8.4, and 8.6 images on every Ubuntu release, with tags such as `latest-2404-php8.4`. PHP 8.6 comes without Xdebug until a stable release supports it. `latest` stays on PHP 8.5.

@@ -3,3 +3,4 @@ tests/actual
 /openspec/
 .slim/deepwork/
 .env
+__pycache__/
