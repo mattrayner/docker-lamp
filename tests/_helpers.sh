@@ -21,6 +21,15 @@ compose_project=$(test_compose_project) || exit $?
 readonly COMPOSE_PROJECT="${compose_project}"
 # shellcheck disable=SC2034  # Used by test-rootless-runtime.sh.
 readonly COMPOSE_NETWORK="${COMPOSE_PROJECT}_default"
+
+# Use this instead of piping into grep -q. That exits at the first match, which
+# can kill the command feeding it; pipefail then reports the match as a failure,
+# and a "! ... | grep -q" check passes when it should not.
+match() {
+    local input
+    input=$(cat)
+    grep "$@" <<< "${input}"
+}
 # shellcheck source=../versions.env
 source "${PROJECT_ROOT}/versions.env"
 read -r -a DEFAULT_VARIANTS <<<"${VARIANTS}"
@@ -78,6 +87,12 @@ dump_diagnostics() {
     # Initialization may log a supplied password. Keep diagnostics useful without
     # writing credentials to the terminal or CI logs.
     compose logs --no-color 2>&1 | sed -E 's/(admin password: ).*/\1[REDACTED]/' >&2 || true
+    # The rootless suite also starts containers outside Compose.
+    local container
+    for container in $(docker ps --all --filter "name=^docker-lamp-${COMPOSE_PROJECT}-" --format '{{.Names}}'); do
+        echo "===== ${container} logs =====" >&2
+        docker logs --tail 60 "${container}" 2>&1 | sed -E 's/(admin password: ).*/\1[REDACTED]/' >&2 || true
+    done
 }
 
 test_failed() {
@@ -175,13 +190,13 @@ resolve_web_port() {
 }
 
 supervisor_running() {
-    web_exec supervisorctl status "$1" | grep -Eq "^$1[[:space:]]+RUNNING"
+    web_exec supervisorctl status "$1" | match -Eq "^$1[[:space:]]+RUNNING"
 }
 
 http_page_available() {
     resolve_web_port
     curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${WEB_PORT}/" \
-        | grep -q "Welcome to"
+        | match -q "Welcome to"
 }
 
 install_test_fixtures() {
@@ -220,10 +235,10 @@ test_cli_php() {
     [[ "$(web_exec php -r 'echo PHP_VERSION;')" == "${PHP_VERSION}" ]] \
         || fail "PHP CLI is not version ${PHP_VERSION}"
     for extension in "${required_extensions[@]}"; do
-        web_exec php -m | tr '[:upper:]' '[:lower:]' | grep -Fxq "${extension}" \
+        web_exec php -m | tr '[:upper:]' '[:lower:]' | match -Fxq "${extension}" \
             || fail "PHP CLI extension ${extension} is not loaded"
     done
-    ! web_exec php -m | tr '[:upper:]' '[:lower:]' | grep -Fxq xdebug \
+    ! web_exec php -m | tr '[:upper:]' '[:lower:]' | match -Fxq xdebug \
         || fail "PHP CLI loaded Xdebug without an explicit opt-in"
 }
 
@@ -242,7 +257,7 @@ test_apache_php_and_rewrite() {
         export APACHE_LOCK_DIR=/run/lamp/apache2
         export APACHE_LOG_DIR=/run/lamp/apache2
         apache2 -M
-    ' | grep -Eq 'rewrite_module.*shared'
+    ' | match -Eq 'rewrite_module.*shared'
 
     response=$(curl --fail --silent --show-error --max-time 10 \
         "http://127.0.0.1:${WEB_PORT}/rewrite-check/php85")
@@ -549,7 +564,7 @@ test_fresh_container() {
 
     if web_exec env MYSQL_PWD="${ADMIN_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uadmin --skip-column-names --batch --execute \
         "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = '${database}'" \
-        | grep -Fxq "${database}"; then
+        | match -Fxq "${database}"; then
         fail "MySQL data persisted after recreating the tmpfs-backed test container"
     fi
 

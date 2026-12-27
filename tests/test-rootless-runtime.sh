@@ -193,7 +193,7 @@ run_restricted_source_fixture() {
         || fail "${container} did not drop all capabilities"
     [[ "$(docker inspect --format '{{json .HostConfig.SecurityOpt}}' "${container}")" == *no-new-privileges* ]] \
         || fail "${container} did not enable no-new-privileges"
-    docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/ | grep -Fxq selected-root
+    docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/ | match -Fxq selected-root
     ! docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/private.txt >/dev/null 2>&1 \
         || fail "${container} exposed a file outside APACHE_ROOT"
     docker rm --force "${container}" >/dev/null
@@ -210,7 +210,7 @@ run_supervisor_restart_fixture() {
     wait_for_direct_service "${container}"
     docker exec "${container}" supervisorctl restart apache2 >/dev/null
     wait_for_direct_service "${container}"
-    docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/ | grep -q 'Welcome to'
+    docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/ | match -q 'Welcome to'
     docker rm --force "${container}" >/dev/null
 }
 
@@ -372,7 +372,7 @@ run_persistent_shutdown_fixture() {
     wait_for_direct_service "${second}"
     docker exec "${second}" env MYSQL_PWD="${password}" mysql --protocol=TCP -h 127.0.0.1 -uadmin \
         --skip-column-names --batch --execute "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = 'rootless_persistence_check'" \
-        | grep -Fxq rootless_persistence_check
+        | match -Fxq rootless_persistence_check
     docker rm --force "${second}" >/dev/null
     docker volume rm "${volume}" >/dev/null
 }
@@ -429,7 +429,7 @@ run_mysql_lifecycle_fixture() {
         -e "MYSQL_ADMIN_PASS=${secret}" -e MYSQL_ADMIN_PASS_FILE=/missing
     assert_container_failed "${container}"
     fixture_is_empty "${state_root}" || fail "${container} mutated a fresh volume before rejecting credentials"
-    ! docker logs "${container}" 2>&1 | grep -Fq "${secret}" \
+    ! docker logs "${container}" 2>&1 | match -Fq "${secret}" \
         || fail "${container} exposed a credential in diagnostics"
     docker rm "${container}" >/dev/null
 
@@ -468,7 +468,7 @@ run_mysql_lifecycle_fixture() {
     restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
         -e MYSQL_ADMIN_PASS=phase2-interrupt-password
     assert_container_failed "${container}"
-    ! docker logs "${container}" 2>&1 | grep -Fq 'Starting socket-only MySQL' \
+    ! docker logs "${container}" 2>&1 | match -Fq 'Starting socket-only MySQL' \
         || fail "${container} replayed interrupted initialization"
     docker rm "${container}" >/dev/null
     remove_fixture_paths "${state_root}"
@@ -485,7 +485,7 @@ run_mysql_bind_fixture() {
         -e MYSQL_USER_NAME=app -e MYSQL_USER_DB=appdb -e MYSQL_USER_PASS=phase2-app-password
     wait_for_direct_service "${container}"
     docker exec "${container}" env MYSQL_PWD=phase2-bind-password mysql --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin \
-        --skip-column-names --batch --execute "SELECT Host FROM mysql.user WHERE User = 'app'" | grep -Fxq '%'
+        --skip-column-names --batch --execute "SELECT Host FROM mysql.user WHERE User = 'app'" | match -Fxq '%'
     peer_result=$(docker run --rm --network "${COMPOSE_NETWORK}" --entrypoint mysql \
         -e MYSQL_PWD=phase2-app-password "$(runtime_test_image)" \
         --protocol=TCP -h "${container}" -P 3306 -uapp --connect-timeout=5 --skip-column-names --batch --execute 'SELECT 1')
@@ -577,7 +577,7 @@ run_import_failure_fixture() {
     restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
         --mount "type=bind,src=${imports_root},dst=/docker-entrypoint-initdb.d" -e MYSQL_ADMIN_PASS=import-failure-password
     assert_container_failed "${container}"
-    docker logs "${container}" 2>&1 | grep -Fq 'validated initialization import became unavailable' \
+    docker logs "${container}" 2>&1 | match -Fq 'validated initialization import became unavailable' \
         || fail "${container} did not reject an import removed after preflight"
     [[ "$(fixture_mysql_state "${state_root}")" == initializing ]] \
         || fail "${container} did not preserve initializing state after import failure"
@@ -586,7 +586,7 @@ run_import_failure_fixture() {
     restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
         -e MYSQL_ADMIN_PASS=import-failure-password
     assert_container_failed "${container}"
-    ! docker logs "${container}" 2>&1 | grep -Fq 'Starting socket-only MySQL' \
+    ! docker logs "${container}" 2>&1 | match -Fq 'Starting socket-only MySQL' \
         || fail "${container} replayed imports after a failed initialization"
     docker rm "${container}" >/dev/null
     remove_fixture_paths "${state_root}" "${imports_root}"
@@ -642,7 +642,7 @@ run_ready_legacy_state_fixture() {
         'printf "%s\n" broken > /fixture/.docker-lamp-mysql-state && chown 1000:1000 /fixture/.docker-lamp-mysql-state'
     restricted_run "${fourth}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" -e "MYSQL_ADMIN_PASS=${original_password}"
     assert_container_failed "${fourth}"
-    ! docker logs "${fourth}" 2>&1 | grep -Fq 'Starting socket-only MySQL' \
+    ! docker logs "${fourth}" 2>&1 | match -Fq 'Starting socket-only MySQL' \
         || fail "${fourth} initialized an inconsistent volume"
     docker rm "${fourth}" >/dev/null
     remove_fixture_paths "${state_root}" "${imports_root}"
@@ -681,7 +681,7 @@ run_unresponsive_init_shutdown_fixture() {
     elapsed=$((SECONDS - started))
     assert_container_failed "${container}"
     (( elapsed <= 50 )) || fail "${container} did not bound temporary-server shutdown (${elapsed}s)"
-    docker logs "${container}" 2>&1 | grep -Fq 'forcing termination' \
+    docker logs "${container}" 2>&1 | match -Fq 'forcing termination' \
         || fail "${container} did not force termination of the unresponsive temporary server"
     docker rm "${container}" >/dev/null
     remove_fixture_paths "${state_root}" "${imports_root}"
@@ -702,10 +702,10 @@ run_term_during_import_fixture() {
     restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
         --mount "type=bind,src=${imports_root},dst=/docker-entrypoint-initdb.d,readonly" -e MYSQL_ADMIN_PASS=term-import-password
     for _ in $(seq 1 30); do
-        docker logs "${container}" 2>&1 | grep -Fq 'blocking validated import started' && break
+        docker logs "${container}" 2>&1 | match -Fq 'blocking validated import started' && break
         sleep 1
     done
-    docker logs "${container}" 2>&1 | grep -Fq 'blocking validated import started' \
+    docker logs "${container}" 2>&1 | match -Fq 'blocking validated import started' \
         || { docker logs "${container}" >&2 || true; fail "${container} did not reach the blocking import"; }
     [[ "$(fixture_mysql_state "${state_root}")" == initializing ]] \
         || fail "${container} did not preserve initializing state during import"
@@ -722,7 +722,7 @@ run_term_during_import_fixture() {
 
     restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" -e MYSQL_ADMIN_PASS=term-import-password
     assert_container_failed "${container}"
-    ! docker logs "${container}" 2>&1 | grep -Fq 'Running trusted initialization imports' \
+    ! docker logs "${container}" 2>&1 | match -Fq 'Running trusted initialization imports' \
         || fail "${container} replayed imports after TERM during initialization"
     docker rm "${container}" >/dev/null
     remove_fixture_paths "${state_root}" "${imports_root}"
@@ -747,10 +747,10 @@ run_term_during_sql_import_fixture() {
         restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
             --mount "type=bind,src=${imports_root},dst=/docker-entrypoint-initdb.d,readonly" -e MYSQL_ADMIN_PASS=term-sql-import-password
         for _ in $(seq 1 30); do
-            docker logs "${container}" 2>&1 | grep -Fq 'Running trusted initialization imports in lexical order' && break
+            docker logs "${container}" 2>&1 | match -Fq 'Running trusted initialization imports in lexical order' && break
             sleep 1
         done
-        docker logs "${container}" 2>&1 | grep -Fq 'Running trusted initialization imports in lexical order' \
+        docker logs "${container}" 2>&1 | match -Fq 'Running trusted initialization imports in lexical order' \
             || { docker logs "${container}" >&2 || true; fail "${container} did not reach the blocking ${format} import"; }
         sleep 1
         [[ "$(fixture_mysql_state "${state_root}")" == initializing ]] \
@@ -771,7 +771,7 @@ run_term_during_sql_import_fixture() {
 
         restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" -e MYSQL_ADMIN_PASS=term-sql-import-password
         assert_container_failed "${container}"
-        ! docker logs "${container}" 2>&1 | grep -Fq 'Running trusted initialization imports' \
+        ! docker logs "${container}" 2>&1 | match -Fq 'Running trusted initialization imports' \
             || fail "${container} replayed ${format} imports after TERM during initialization"
         docker rm "${container}" >/dev/null
         remove_fixture_paths "${state_root}" "${imports_root}"
@@ -825,14 +825,14 @@ run_phase3_transport_php_backup_fixture() {
     docker exec "${container}" docker-lamp-healthcheck >/dev/null || fail "${container} was unhealthy with native TLS"
     curl --silent --show-error --dump-header - --output /dev/null --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" http://phase3.local/ \
-        | grep -Fxq $'Location: https://phase3.local/\r'
+        | match -Fxq $'Location: https://phase3.local/\r'
     curl --silent --show-error --dump-header - --output /dev/null --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" -H 'X-Forwarded-Proto: https' http://phase3.local/ \
-        | grep -Fxq $'Location: https://phase3.local/\r'
+        | match -Fxq $'Location: https://phase3.local/\r'
     curl --fail --silent --cacert "${tls_root}/cert.pem" --location --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" --connect-to "phase3.local:443:127.0.0.1:${https_port}" \
         http://phase3.local/xdebug.php \
-        | grep -Fxq 'xdebug=on memory=17M'
+        | match -Fxq 'xdebug=on memory=17M'
     docker exec "${container}" env PHP_USER_OVERRIDES_DISABLED=1 XDEBUG_ENABLED=0 php -r \
         'exit(extension_loaded("xdebug") || ini_get("memory_limit") === "17M" ? 1 : 0);'
     docker exec "${container}" env MYSQL_PWD="${password}" mysql --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin \
@@ -853,19 +853,19 @@ run_phase3_transport_php_backup_fixture() {
         --execute 'DROP TABLE phase3_backup.sample'
     docker exec -i "${container}" env MYSQL_ADMIN_PASS="${password}" docker-lamp-restore --database phase3_backup < "${dump_file}"
     docker exec "${container}" env MYSQL_PWD="${password}" mysql --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin \
-        --skip-column-names --batch --execute 'SELECT value_text FROM phase3_backup.sample' | grep -Fxq preserved
+        --skip-column-names --batch --execute 'SELECT value_text FROM phase3_backup.sample' | match -Fxq preserved
     docker exec "${container}" env MYSQL_PWD="${password}" mysql --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin \
         --execute 'DROP TABLE phase3_backup.sample'
     docker exec "${container}" env MYSQL_ADMIN_PASS="${password}" docker-lamp-restore --database phase3_backup --input /tmp/phase3-backup.sql
     docker exec "${container}" env MYSQL_PWD="${password}" mysql --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin \
-        --skip-column-names --batch --execute 'SELECT value_text FROM phase3_backup.sample' | grep -Fxq preserved
+        --skip-column-names --batch --execute 'SELECT value_text FROM phase3_backup.sample' | match -Fxq preserved
     docker rm --force "${container}" >/dev/null
 
     restricted_run "${invalid}" --tmpfs /var/lib/mysql:uid=1000,gid=1000,mode=0750 \
         --mount "type=bind,src=${tls_root},dst=/tls,readonly" -e "MYSQL_ADMIN_PASS=${password}" \
         -e APACHE_TLS_ENABLED=1 -e APACHE_TLS_CERT_FILE=/tls/cert.pem -e APACHE_TLS_KEY_FILE=/tls/missing.pem
     assert_container_failed "${invalid}"
-    docker logs "${invalid}" 2>&1 | grep -Fq 'APACHE_TLS_KEY_FILE must name a readable regular file' \
+    docker logs "${invalid}" 2>&1 | match -Fq 'APACHE_TLS_KEY_FILE must name a readable regular file' \
         || fail "${invalid} did not report invalid TLS material"
     docker rm "${invalid}" >/dev/null
     remove_fixture_paths "${state_root}" "${app_root}" "${override_root}" "${tls_root}" "${dump_file}" "${stderr_file}"
