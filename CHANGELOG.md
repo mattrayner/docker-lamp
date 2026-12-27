@@ -1,3 +1,11 @@
+# Unreleased
+
+- Add PHP 8.3, 8.4, and 8.6 images on every Ubuntu release, with tags such as `latest-2404-php8.4`. PHP 8.6 comes without Xdebug until a stable release supports it. `latest` stays on PHP 8.5.
+- Cover each PHP version from its release until its security support ends.
+- Scan the published images for known vulnerabilities every week, and open an issue when a bundled component is out of date.
+- Add a [security policy](SECURITY.md).
+- Building an image by hand now needs `PHP_ARTIFACT_IMAGE`, and `PHP_VERSION` for anything but PHP 8.5.14. The PHP builder takes `PHP_BRANCH` instead of `PHP_VERSION`.
+
 # 1.1.0
 
 ## Images and runtime

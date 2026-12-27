@@ -32,6 +32,13 @@ match() {
 }
 # shellcheck source=../versions.env
 source "${PROJECT_ROOT}/versions.env"
+# One PHP branch per run, such as TEST_PHP_BRANCH=8.4.
+export TEST_PHP_BRANCH=${TEST_PHP_BRANCH:-${DEFAULT_PHP_BRANCH}}
+[[ -f "${PROJECT_ROOT}/php-builder/versions/${TEST_PHP_BRANCH}.env" ]] \
+    || { echo "TEST_PHP_BRANCH=${TEST_PHP_BRANCH} has no file in php-builder/versions." >&2; exit 1; }
+# shellcheck source=../php-builder/versions/8.5.env
+source "${PROJECT_ROOT}/php-builder/versions/${TEST_PHP_BRANCH}.env"
+export TEST_PHP_VERSION=${PHP_VERSION}
 read -r -a DEFAULT_VARIANTS <<<"${VARIANTS}"
 readonly DEFAULT_VARIANTS
 unset VARIANTS
@@ -161,14 +168,14 @@ build_php_artifacts() {
     for variant in "${VARIANTS[@]}"; do
         os_version=$(variant_os_version "${variant}")
 
-        artifact_image="docker-lamp-php-artifact:${variant}"
+        artifact_image="docker-lamp-php-artifact:${variant}-php${TEST_PHP_BRANCH}"
         echo "Building ${artifact_image} for ${DOCKER_DEFAULT_PLATFORM}"
         docker build \
             --platform "${DOCKER_DEFAULT_PLATFORM}" \
             --file "${PROJECT_ROOT}/php-builder/Dockerfile" \
             --target artifact \
             --build-arg "UBUNTU_VERSION=${os_version}" \
-            --build-arg "PHP_VERSION=${PHP_VERSION}" \
+            --build-arg "PHP_BRANCH=${TEST_PHP_BRANCH}" \
             --tag "${artifact_image}" \
             "${PROJECT_ROOT}"
     done
@@ -373,6 +380,16 @@ test_mysql_utf8mb4_and_restore() {
 }
 
 test_xdebug_coverage() {
+    if [[ -z "${XDEBUG_VERSION}" ]]; then
+        echo "Checking that enabling the missing Xdebug fails clearly"
+        local output
+        if output=$(web_exec env XDEBUG_ENABLED=1 /run.sh 2>&1); then
+            fail "${SERVICE} accepted XDEBUG_ENABLED=1 without Xdebug"
+        fi
+        [[ "${output}" == *'XDEBUG_ENABLED=1 is not available'* ]] \
+            || fail "${SERVICE} did not explain that Xdebug is missing"
+        return
+    fi
     echo "Checking opt-in Xdebug callable code-coverage support"
     web_exec env XDEBUG_ENABLED=1 XDEBUG_MODE=coverage php -d xdebug.mode=coverage -r '
         if (!function_exists("xdebug_start_code_coverage")) {

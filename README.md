@@ -4,8 +4,8 @@ Docker-LAMP runs Apache, MySQL, and PHP together in one container. You keep
 your application files on your computer and share that folder with the
 container at `/app`. Docker manages a separate storage area for your database.
 
-The images use PHP 8.5.14 and MySQL 9.7.4 LTS, with a choice of Ubuntu
-22.04, 24.04, 26.04, or 26.10. Each image supports Intel/AMD processors (`amd64`)
+The images come with every PHP version that still gets security fixes (8.3 to
+8.6) and MySQL 9.7.4 LTS, on Ubuntu 22.04, 24.04, 26.04, or 26.10. Each image supports Intel/AMD processors (`amd64`)
 and ARM processors (`arm64`, including Apple silicon). It includes
 [Composer](https://getcomposer.org/) for PHP dependencies and
 [Adminer](https://www.adminer.org/) for managing databases in your browser.
@@ -28,20 +28,40 @@ and ARM processors (`arm64`, including Apple silicon). It includes
 
 ## Image versions
 
-| Tag | Ubuntu | PHP | MySQL |
-| --- | --- | --- | --- |
-| `mattrayner/lamp:latest-2204-php8.5` | 22.04 LTS | 8.5.14 | 9.7.4 LTS |
-| `mattrayner/lamp:latest-2404-php8.5` | 24.04 LTS | 8.5.14 | 9.7.4 LTS |
-| `mattrayner/lamp:latest-2604-php8.5` | 26.04 LTS | 8.5.14 | 9.7.4 LTS |
-| `mattrayner/lamp:latest-2610-php8.5` | 26.10 | 8.5.14 | 9.7.4 LTS |
+Pick an Ubuntu release and a PHP version. Each PHP version is available on
+each Ubuntu release, and all of them include MySQL 9.7.4 LTS. The tags look
+like `mattrayner/lamp:latest-2404-php8.5`.
+
+| Ubuntu | Tag with PHP 8.5 |
+| --- | --- |
+| 22.04 LTS | `mattrayner/lamp:latest-2204-php8.5` |
+| 24.04 LTS | `mattrayner/lamp:latest-2404-php8.5` |
+| 26.04 LTS | `mattrayner/lamp:latest-2604-php8.5` |
+| 26.10 | `mattrayner/lamp:latest-2610-php8.5` |
+
+For another PHP version, change the end of the tag, for example to `-php8.4`:
+
+| PHP | Current release | Security fixes until |
+| --- | --- | --- |
+| 8.3 | 8.3.38 | December 2027 |
+| 8.4 | 8.4.29 | December 2028 |
+| 8.5 | 8.5.14 | December 2029 |
+| 8.6 | 8.6.1 | December 2030 |
+
+This describes the current source. PHP 8.3, 8.4, and 8.6 reach Docker Hub
+with 1.2.0. Xdebug has no stable release for PHP 8.6 yet, so the 8.6 images
+come without it.
+
+New PHP versions are added once released. A version is dropped in the first
+release after its security support ends; its old tags stay on Docker Hub but
+are no longer updated.
 
 Choose an LTS release unless you need newer Ubuntu packages: Ubuntu 26.10 is
 an interim release supported until July 2027.
 
-Use the full PHP 8.5 tag rather than `latest` or a generic Ubuntu tag. To pin
-a release, use `mattrayner/lamp:1.1.0-2404-php8.5`. Images for other PHP
-generations are unsupported, even if their tags are still available on
-Docker Hub.
+Use a full tag with a PHP version rather than `latest`, which is Ubuntu 26.04
+with PHP 8.5 and will move to newer versions. To pin a release, use
+`mattrayner/lamp:1.1.0-2404-php8.5`.
 
 Each image includes Composer 2.11.4 and Adminer 6.3.4, which serves database
 administration at `/adminer/`. The PHP extensions cover common CMS and
@@ -399,7 +419,8 @@ If an override causes trouble, recreate the container with
 image's PHP configuration.
 
 [Xdebug](https://xdebug.org/docs/step_debug) lets you step through PHP code
-in your editor. It is off by default. Add `-e XDEBUG_ENABLED=1` to enable it
+in your editor. It is off by default, and not available for PHP 8.6 yet. Add
+`-e XDEBUG_ENABLED=1` to enable it
 for Apache, command-line PHP, Composer, and `docker exec php`. Configure it with
 `XDEBUG_MODE` and `XDEBUG_CONFIG` variables. For example, use
 `XDEBUG_MODE=debug` and
@@ -515,16 +536,15 @@ your release tag):
 ```bash
 RELEASE_TAG=v1.2.3
 docker buildx build --platform linux/amd64,linux/arm64 --target artifact \
-  --build-arg UBUNTU_VERSION=22.04 --build-arg PHP_VERSION=8.5.14 \
+  --build-arg UBUNTU_VERSION=22.04 --build-arg PHP_BRANCH=8.5 \
   -f php-builder/Dockerfile -t mattrayner/lamp-php:8.5.14-ubuntu22.04-r1-${RELEASE_TAG} --push .
 
 docker build --build-arg PHP_ARTIFACT_IMAGE=mattrayner/lamp-php:8.5.14-ubuntu22.04-r1-${RELEASE_TAG} \
-  -f 2204/Dockerfile -t mattrayner/lamp:latest-2204-php8.5 .
+  --build-arg PHP_VERSION=8.5.14 -f 2204/Dockerfile -t mattrayner/lamp:latest-2204-php8.5 .
 ```
 
 Keep release-qualified PHP artifact tags unchanged once published. Test all
-variants before publishing final images, and use the explicit PHP 8.5 tags
-listed above.
+variants before publishing final images, and use explicit PHP tags.
 
 ## License
 

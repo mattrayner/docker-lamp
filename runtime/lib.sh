@@ -76,6 +76,8 @@ validate_php_configuration() {
     fi
     [[ -d /etc/docker-lamp/php/xdebug-enabled && -r /etc/docker-lamp/php/xdebug-enabled ]] \
         || runtime_error "PHP Xdebug configuration is unavailable"
+    [[ "${XDEBUG_ENABLED}" == 0 || -r /etc/docker-lamp/php/xdebug-enabled/20-xdebug.ini ]] \
+        || runtime_error "XDEBUG_ENABLED=1 is not available: no Xdebug release supports PHP ${PHP_VERSION%.*} yet"
 }
 
 validate_php_ini_values() {

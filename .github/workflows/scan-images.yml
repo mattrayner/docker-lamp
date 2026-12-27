@@ -1,0 +1,71 @@
+name: Scan published images
+
+on:
+  schedule:
+    - cron: '43 5 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List the published images
+        id: matrix
+        run: bash scripts/build-matrix.sh >> "${GITHUB_OUTPUT}"
+
+  scan:
+    # Findings appear under Security > Code scanning. They do not fail the run:
+    # most are fixed by a release built on newer Ubuntu packages.
+    needs: plan
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      max-parallel: 4
+    timeout-minutes: 30
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: mattrayner/lamp:latest-${{ matrix.version }}-php${{ matrix.php_branch }}
+    steps:
+      - name: Check whether the image is published
+        id: image
+        run: |
+          # A new PHP branch or Ubuntu release has no image until its release.
+          if output=$(docker manifest inspect "${IMAGE}" 2>&1); then
+              echo 'published=true' >> "${GITHUB_OUTPUT}"
+          elif grep -qiE 'no such manifest|manifest unknown' <<< "${output}"; then
+              echo "::notice::${IMAGE} is not published yet"
+          else
+              echo "${output}" >&2
+              exit 1
+          fi
+
+      - name: Scan for fixable vulnerabilities
+        if: steps.image.outputs.published == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy.sarif
+
+      - name: Report to code scanning
+        if: steps.image.outputs.published == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy.sarif
+          category: ${{ matrix.version }}-php${{ matrix.php_branch }}-${{ matrix.architecture }}

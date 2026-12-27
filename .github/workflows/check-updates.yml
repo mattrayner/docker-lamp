@@ -1,0 +1,44 @@
+name: Check for component updates
+
+on:
+  schedule:
+    - cron: '7 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-updates
+
+jobs:
+  check:
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Component updates available
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare pinned versions with upstream
+        run: python3 scripts/check-updates.py > report.md
+
+      - name: Keep one issue up to date
+        run: |
+          set -Eeuo pipefail
+          issue=$(gh issue list --state open --author 'app/github-actions' --limit 100 --json number,title \
+              --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")
+          if [[ ! -s report.md ]]; then
+              [[ -z "${issue}" ]] || gh issue close "${issue}" --comment 'Every component is up to date.'
+          elif [[ -z "${issue}" ]]; then
+              gh issue create --title "${TITLE}" --body-file report.md
+          elif [[ "$(gh issue view "${issue}" --json body --jq .body)" != "$(cat report.md)" ]]; then
+              gh issue edit "${issue}" --body-file report.md
+              gh issue comment "${issue}" --body 'The list above has changed.'
+          fi

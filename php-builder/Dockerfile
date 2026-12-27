@@ -3,20 +3,18 @@ FROM ubuntu:${UBUNTU_VERSION} AS build
 
 ARG TARGETARCH
 
-# Changing a version also means changing its checksum. See AGENTS.md.
-ARG PHP_VERSION=8.5.14
-ARG PHP_SHA256=1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
-ARG APCU_VERSION=5.2.0
-ARG APCU_SHA256=3ee4330c8405c30f2befa8af0824d634cd8a08abf0393f999a56d2e44069281b
-ARG XDEBUG_VERSION=3.5.3
-ARG XDEBUG_SHA256=f073de91bea046106abf4d6071c963ea71e58571df6ce58948ceca89d121cb2d
+# Selects php-builder/versions/<branch>.env, which pins every version and
+# checksum used below.
+ARG PHP_BRANCH=8.5
+COPY php-builder/versions/${PHP_BRANCH}.env /tmp/php-branch.env
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PHP_PREFIX=/opt/php
 
-# This is the primary fingerprint of the official PHP release-signing key.
-# Keep the keyring isolated and require this exact key before accepting a tarball.
+# Accept a tarball only when its checksum matches and one of this branch's
+# release managers signed it. Keep the keyring isolated to those keys.
 RUN set -eux; \
+    . /tmp/php-branch.env; \
     case "${TARGETARCH}" in \
         amd64) test "$(dpkg --print-architecture)" = amd64 ;; \
         arm64) test "$(dpkg --print-architecture)" = arm64 ;; \
@@ -32,13 +30,13 @@ RUN set -eux; \
     curl -fsSL --retry 3 --output /tmp/php.tar.xz "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz"; \
     curl -fsSL --retry 3 --output /tmp/php.tar.xz.asc "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz.asc"; \
     echo "${PHP_SHA256}  /tmp/php.tar.xz" | sha256sum -c -; \
-    expected_fingerprint='D95C03BC702BE9515344AE3374E44BC9067701A5'; \
     curl -fsSL --retry 3 --output /tmp/php-keyring.gpg https://www.php.net/distributions/php-keyring.gpg; \
     gpg --batch --import /tmp/php-keyring.gpg; \
-    gpg --batch --with-colons --fingerprint "${expected_fingerprint}" | grep -Fq "fpr:::::::::${expected_fingerprint}:"; \
-    gpg --batch --export "${expected_fingerprint}" > /tmp/php-release-keyring.gpg; \
-    gpgv --status-fd=1 --keyring /tmp/php-release-keyring.gpg /tmp/php.tar.xz.asc /tmp/php.tar.xz \
-        | grep -Fq "[GNUPG:] VALIDSIG ${expected_fingerprint}"; \
+    gpg --batch --export ${PHP_SIGNING_KEYS} > /tmp/php-release-keyring.gpg; \
+    gpgv --status-fd=1 --keyring /tmp/php-release-keyring.gpg /tmp/php.tar.xz.asc /tmp/php.tar.xz > /tmp/php-signature.txt; \
+    primary_key="$(awk '$2 == "VALIDSIG" { print $NF }' /tmp/php-signature.txt)"; \
+    test -n "${primary_key}"; \
+    case " ${PHP_SIGNING_KEYS} " in *" ${primary_key} "*) ;; *) echo "PHP signed by unexpected key ${primary_key}" >&2; exit 1 ;; esac; \
     tar -xJf /tmp/php.tar.xz -C /usr/src; \
     cd "/usr/src/php-${PHP_VERSION}"; \
     ./configure \
@@ -77,20 +75,26 @@ RUN set -eux; \
     install -m 0644 php.ini-production "${PHP_PREFIX}/etc/php.ini"; \
     curl -fsSL --retry 3 --output /tmp/apcu.tgz "https://pecl.php.net/get/apcu-${APCU_VERSION}.tgz"; \
     echo "${APCU_SHA256}  /tmp/apcu.tgz" | sha256sum -c -; \
-    curl -fsSL --retry 3 --output /tmp/xdebug.tgz "https://pecl.php.net/get/xdebug-${XDEBUG_VERSION}.tgz"; \
-    echo "${XDEBUG_SHA256}  /tmp/xdebug.tgz" | sha256sum -c -; \
     tar -xzf /tmp/apcu.tgz -C /tmp; \
     cd /tmp/apcu-${APCU_VERSION}; \
     "${PHP_PREFIX}/bin/phpize"; \
     ./configure --with-php-config="${PHP_PREFIX}/bin/php-config"; \
     make -j"$(nproc)"; \
     make install; \
-    tar -xzf /tmp/xdebug.tgz -C /tmp; \
-    cd /tmp/xdebug-${XDEBUG_VERSION}; \
-    "${PHP_PREFIX}/bin/phpize"; \
-    ./configure --with-php-config="${PHP_PREFIX}/bin/php-config"; \
-    make -j"$(nproc)"; \
-    make install; \
+    if [ -n "${XDEBUG_VERSION}" ]; then \
+        curl -fsSL --retry 3 --output /tmp/xdebug.tgz "https://pecl.php.net/get/xdebug-${XDEBUG_VERSION}.tgz"; \
+        echo "${XDEBUG_SHA256}  /tmp/xdebug.tgz" | sha256sum -c -; \
+        tar -xzf /tmp/xdebug.tgz -C /tmp; \
+        cd "/tmp/xdebug-${XDEBUG_VERSION}"; \
+        "${PHP_PREFIX}/bin/phpize"; \
+        ./configure --with-php-config="${PHP_PREFIX}/bin/php-config"; \
+        make -j"$(nproc)"; \
+        make install; \
+        "${PHP_PREFIX}/bin/php" -d zend_extension=xdebug.so -m | grep -x xdebug; \
+    fi; \
+    if [ -f "$("${PHP_PREFIX}/bin/php-config" --extension-dir)/opcache.so" ]; then \
+        printf '%s\n' 'zend_extension=opcache.so' > "${PHP_PREFIX}/etc/conf.d/10-opcache.ini"; \
+    fi; \
     printf '%s\n' 'extension=apcu.so' 'apc.enable_cli=1' > "${PHP_PREFIX}/etc/conf.d/20-apcu.ini"; \
     "${PHP_PREFIX}/bin/php" --version > /usr/local/share/php-build-metadata/php-version.txt; \
     "${PHP_PREFIX}/bin/php-config" --configure-options > /usr/local/share/php-build-metadata/configure-options.txt; \
@@ -98,9 +102,9 @@ RUN set -eux; \
     find "${PHP_PREFIX}" /usr/lib/apache2/modules/libphp.so -type f \( -name '*.so' -o -path '*/bin/php' \) \
         -exec strip --strip-unneeded {} +; \
     test -f /usr/lib/apache2/modules/libphp.so; \
-    "${PHP_PREFIX}/bin/php" -m | grep -qx apcu; \
-    "${PHP_PREFIX}/bin/php" -d zend_extension=xdebug.so -m | grep -qx xdebug; \
-    rm -rf /root/.gnupg /usr/src/php-* /tmp/apcu-${APCU_VERSION} /tmp/apcu.tgz /tmp/php.tar.xz /tmp/php.tar.xz.asc /tmp/php-keyring.gpg /tmp/php-release-keyring.gpg /tmp/xdebug-${XDEBUG_VERSION} /tmp/xdebug.tgz
+    "${PHP_PREFIX}/bin/php" -m | grep -x apcu; \
+    "${PHP_PREFIX}/bin/php" -m | grep -x 'Zend OPcache'; \
+    rm -rf /root/.gnupg /usr/src/php-* /tmp/*
 
 FROM scratch AS artifact
 

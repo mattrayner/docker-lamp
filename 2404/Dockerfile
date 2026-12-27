@@ -1,4 +1,5 @@
-ARG PHP_ARTIFACT_IMAGE=mattrayner/lamp-php:8.5.14-ubuntu24.04-r1
+# Required: an image built from php-builder/Dockerfile for this Ubuntu release.
+ARG PHP_ARTIFACT_IMAGE
 FROM ${PHP_ARTIFACT_IMAGE} AS php-artifact
 
 # This stage is identical in every variant so BuildKit can reuse it. It drops
@@ -31,17 +32,20 @@ RUN set -eux; \
 
 FROM ubuntu:24.04
 
+# Must match the PHP version inside PHP_ARTIFACT_IMAGE.
+ARG PHP_VERSION=8.5.14
+
 LABEL org.opencontainers.image.title="docker-lamp" \
-      org.opencontainers.image.description="Ubuntu 24.04 LTS LAMP image with PHP 8.5 and MySQL 9.7 LTS" \
+      org.opencontainers.image.description="Ubuntu 24.04 LTS LAMP image with PHP ${PHP_VERSION} and MySQL 9.7 LTS" \
       org.opencontainers.image.source="https://github.com/mattrayner/docker-lamp" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.base.name="ubuntu:24.04" \
       org.opencontainers.image.version="2404" \
-      io.raynerdigital.php.version="8.5" \
+      io.raynerdigital.php.version="${PHP_VERSION}" \
       io.raynerdigital.mysql.version="9.7 LTS"
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    PHP_VERSION=8.5.14 \
+    PHP_VERSION=${PHP_VERSION} \
     MYSQL_VERSION=9.7 \
     PHP_UPLOAD_MAX_FILESIZE=10M \
     PHP_POST_MAX_SIZE=10M \
@@ -96,6 +100,8 @@ COPY --from=php-artifact /opt/php /opt/php
 COPY --from=php-artifact /usr/lib/apache2/modules/libphp.so /usr/lib/apache2/modules/libphp.so
 COPY --from=php-artifact /usr/local/share/php-build-metadata /usr/local/share/php-build-metadata
 
+RUN test "$(/opt/php/bin/php -r 'echo PHP_VERSION;')" = "${PHP_VERSION}"
+
 COPY --chmod=0644 runtime/config/apache-site.conf /etc/apache2/sites-available/docker-lamp.conf
 COPY --chmod=0644 runtime/config/adminer-index.php /usr/local/share/adminer/index.php
 COPY --chmod=0644 runtime/config/supervisord.conf /etc/supervisor/supervisord.conf
@@ -111,7 +117,7 @@ COPY --chmod=755 runtime/php /usr/local/bin/php
 COPY --chmod=755 runtime/docker-lamp-backup /usr/local/bin/docker-lamp-backup
 COPY --chmod=755 runtime/docker-lamp-restore /usr/local/bin/docker-lamp-restore
 
-RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /etc/apache2/mods-available/php8.5.load \
+RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /etc/apache2/mods-available/php.load \
     && rm -f /opt/php/etc/conf.d/*xdebug*.ini \
     && printf '%s\n' \
         '<IfModule php_module>' \
@@ -122,16 +128,18 @@ RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /
         '        Require all denied' \
         '    </FilesMatch>' \
         '    DirectoryIndex index.php index.html' \
-        '</IfModule>' > /etc/apache2/mods-available/php8.5.conf \
+        '</IfModule>' > /etc/apache2/mods-available/php.conf \
     && a2dismod mpm_event \
-    && a2enmod mpm_prefork php8.5 rewrite ssl \
+    && a2enmod mpm_prefork php rewrite ssl \
     && printf '%s\n' 'ServerName localhost' > /etc/apache2/conf-available/docker-lamp-servername.conf \
     && a2enconf docker-lamp-servername \
     && a2dissite 000-default \
     && a2ensite docker-lamp \
     && printf '%s\n' 'Listen 8080' > /etc/apache2/ports.conf \
     && install -d -o 1000 -g 1000 -m 0755 /run/lamp /run/mysql /var/lib/mysql /app /etc/docker-lamp/php/conf.d /etc/docker-lamp/php/xdebug-enabled \
-    && printf '%s\n' 'zend_extension=xdebug.so' > /etc/docker-lamp/php/xdebug-enabled/20-xdebug.ini \
+    && if [ -f "$(/opt/php/bin/php-config --extension-dir)/xdebug.so" ]; then \
+        printf '%s\n' 'zend_extension=xdebug.so' > /etc/docker-lamp/php/xdebug-enabled/20-xdebug.ini; \
+    fi \
     && rm -rf /var/www/html \
     && ln -s /app /var/www/html
 

@@ -29,7 +29,7 @@ local build, set `LAMP_IMAGE` to that image's tag instead.
 
 The WordPress and Concrete examples assume you have downloaded the application;
 Docker-LAMP doesn't install it for you. Check your exact release,
-plugins, and themes against **PHP 8.5 and MySQL 9.7** before using an existing
+plugins, and themes against **the image's PHP version and MySQL 9.7** before using an existing
 site. The applications' own requirements, linked below, are a starting point;
 not every application or extension has been tested with this image.
 

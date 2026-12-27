@@ -9,6 +9,8 @@ image, read [README.md](README.md) and
 | Path | Contents |
 | --- | --- |
 | `versions.env` | Pinned component versions, variant list, `latest` variant |
+| `php-builder/versions/` | One file per supported PHP branch: versions, checksums, signing keys, end of support |
+| `scripts/` | CI build plan and the upstream version check |
 | `php-builder/Dockerfile` | Builds PHP, APCu and Xdebug from source as an artifact image |
 | `2204/`, `2404/`, `2604/`, `2610/` | Final image Dockerfile per Ubuntu release |
 | `runtime/` | Entrypoint, shell library, health check, backup and restore tools |
@@ -19,6 +21,8 @@ image, read [README.md](README.md) and
 | `kubernetes/`, `docs/kubernetes.md` | Deployment template and its guide |
 | `examples/` | Application examples and the Compose starter |
 | `.github/workflows/publish-release.yml` | CI and release publishing |
+| `.github/workflows/scan-images.yml` | Weekly vulnerability scan of the published images |
+| `.github/workflows/check-updates.yml` | Daily check that opens an issue when a pinned version is outdated |
 
 ## Commands
 
@@ -33,6 +37,7 @@ with Buildx and Compose.
 | `make test` | Integration suite for all variants |
 | `make test-full VARIANTS=2404` | Integration and rootless suites for one variant |
 | `make test-full` | Everything, all variants |
+| `TEST_PHP_BRANCH=8.4 make test VARIANTS=2404` | The same for another PHP branch. The default is `DEFAULT_PHP_BRANCH` in `versions.env` |
 | `make clean` | Removes test containers and their data |
 
 `make` sets `DOCKER_DEFAULT_PLATFORM` for this machine and uses the Compose
@@ -82,16 +87,14 @@ needs `make test-full` before it is done.
 
    | Component | Where |
    | --- | --- |
-   | PHP | `PHP_VERSION`, `PHP_SHA256` in `php-builder/Dockerfile`; `PHP_ARTIFACT_IMAGE` and `ENV PHP_VERSION` in every variant Dockerfile; `PHP_VERSION` in the workflow |
-   | APCu, Xdebug | `APCU_*`, `XDEBUG_*` in `php-builder/Dockerfile` |
+   | PHP, APCu, Xdebug | `php-builder/versions/<branch>.env`. For the default PHP branch, also `ARG PHP_VERSION` in every variant Dockerfile |
    | MySQL | `MYSQL_VERSION`, `MYSQL_SHA256_AMD64`, `MYSQL_SHA256_ARM64` in every variant Dockerfile |
    | Composer, Adminer | Download URL and SHA-256 in every variant Dockerfile |
 
-4. For PHP, check the release signing key. The build accepts only the
-   fingerprint in `expected_fingerprint` in `php-builder/Dockerfile`. A new
-   release branch or release manager can use another key. Confirm the new
-   fingerprint on php.net before changing it.
-5. A new MySQL or PHP series (not a patch release) also changes labels, tags,
+4. PHP must be signed by a key in `PHP_SIGNING_KEYS`. If the build rejects
+   the key, confirm the new one for that branch on
+   <https://www.php.net/gpg-keys.php> before adding it.
+5. A new MySQL series (not a patch release) also changes labels, tags,
    tests and documentation. Search the repository for the old series.
 6. Published PHP artifact tags are never overwritten. If you change how PHP
    is built without changing its version, raise the `-r1` revision.
@@ -99,6 +102,22 @@ needs `make test-full` before it is done.
    `CHANGELOG.md`.
 8. Run `make static`, then `make test-full`. The static check also rejects
    any other PHP patch version outside `CHANGELOG.md`.
+
+## Adding or removing a PHP branch
+
+Every file in `php-builder/versions/` is built on every Ubuntu variant, and CI
+picks it up by itself. Include a branch from its first stable release until
+its security support ends.
+
+- **Add:** copy the newest file, then set the versions, checksums, signing keys
+  and `PHP_SECURITY_UNTIL`. Leave both `XDEBUG_` values empty if no stable
+  Xdebug supports the branch. Run `make test-full` with `TEST_PHP_BRANCH` set.
+- **Remove:** delete the file.
+- **Either way:** update the PHP table in `README.md`, the tags in
+  `docs/configuration.md`, and `CHANGELOG.md`.
+- **Default:** `DEFAULT_PHP_BRANCH` in `versions.env` sets what `latest` points
+  to. Change it only to a branch with a stable Xdebug, and update the
+  Dockerfile defaults and the documented tags with it.
 
 ## Adding an Ubuntu variant
 
@@ -110,7 +129,7 @@ The variant name is the release without the dot, such as `2704` for 27.04.
 | `php-builder/Dockerfile` | Only if a build package was renamed. Changes must still build on older releases |
 | `versions.env` | Add to `VARIANTS`. Change `LATEST_VARIANT` only for a new LTS |
 | `docker-compose.test.yml` | Add a `webNNNN` service |
-| `.github/workflows/publish-release.yml` | Add to every variant list: both matrices, the promotion script's variant map, the manifest loops and, for a new LTS, the `latest` alias |
+| `.github/workflows/publish-release.yml` | No change; `scripts/build-matrix.sh` reads `versions.env` |
 | `README.md` | Image version table, noting that the tag is unpublished until the next release |
 | `docs/configuration.md` | Tag list |
 | `examples/` | Only if the recommended tag changes |
