@@ -19,7 +19,6 @@ image, read [README.md](README.md) and
 | `kubernetes/`, `docs/kubernetes.md` | Deployment template and its guide |
 | `examples/` | Application examples and the Compose starter |
 | `.github/workflows/publish-release.yml` | CI and release publishing |
-| `2004/`, `supporting_files/` | Old files, not built by the tests. Leave them alone |
 
 ## Commands
 

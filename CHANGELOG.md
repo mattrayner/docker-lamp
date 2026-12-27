@@ -8,6 +8,7 @@
 - Add a health check. `docker-lamp-healthcheck` confirms that Apache and MySQL both answer, without credentials or running application code.
 - Remove MySQL's debug server, static libraries, headers, and symbols to make the images smaller.
 - Verify MySQL, APCu, and Xdebug downloads with SHA-256. MySQL previously used MD5, and the extensions were not checked.
+- Remove the unused Ubuntu 20.04 Dockerfile and its `supporting_files/`.
 
 ## Fixes
 
