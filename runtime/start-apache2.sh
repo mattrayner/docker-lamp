@@ -6,7 +6,8 @@ export APACHE_CONFDIR=/etc/apache2
 source /etc/apache2/envvars
 
 export APACHE_RUN_USER=lamp
-export APACHE_RUN_GROUP="$(id -gn lamp)"
+APACHE_RUN_GROUP=$(id -gn lamp)
+export APACHE_RUN_GROUP
 export APACHE_RUN_DIR=/run/lamp/apache2
 export APACHE_PID_FILE=/run/lamp/apache2/apache2.pid
 export APACHE_LOCK_DIR=/run/lamp/apache2

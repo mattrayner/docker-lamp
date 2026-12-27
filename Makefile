@@ -1,18 +1,29 @@
-test: build up run-tests clean
+# Usage: make test VARIANTS=2404
+include versions.env
+# versions.env quotes the list for shells; make needs it bare.
+VARIANTS := $(subst ",,$(VARIANTS))
 
-test-no-cache: build-no-cache up run-tests clean
+ARCH := $(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
+export DOCKER_DEFAULT_PLATFORM ?= linux/$(ARCH)
+export TEST_COMPOSE_PROJECT ?= docker-lamp-dev
 
-build:
-	docker-compose -f docker-compose.test.yml -p ci build
+.PHONY: help static test test-full clean
 
-build-no-cache:
-	docker-compose -f docker-compose.test.yml -p ci build --no-cache
+help:
+	@echo "make static               Fast checks that need no Docker"
+	@echo "make test VARIANTS=2404   Build and test one variant (default: all)"
+	@echo "make test-full            Also run the rootless runtime suite"
+	@echo "make clean                Remove test containers and their data"
 
-up:
-	docker-compose -f docker-compose.test.yml -p ci up -d
+static:
+	./tests/test-static.sh
 
-run-tests:
-	cd tests && ./test.sh
+test:
+	TEST_VARIANTS="$(VARIANTS)" ./tests/test.sh
+
+test-full:
+	RUN_ROOTLESS_RUNTIME_TESTS=1 TEST_VARIANTS="$(VARIANTS)" ./tests/test.sh
 
 clean:
-	docker-compose -f docker-compose.test.yml -p ci down
+	docker compose -f docker-compose.test.yml -p $(TEST_COMPOSE_PROJECT) down --volumes --remove-orphans
+	docker compose -f docker-compose.test.yml -p $(TEST_COMPOSE_PROJECT)-rootless down --volumes --remove-orphans

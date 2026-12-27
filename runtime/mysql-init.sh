@@ -16,7 +16,7 @@ IMPORT_CLIENT_PID=''
 IMPORT_DECOMPRESS_PID=''
 IMPORT_FIFO=''
 
-mysql_bootstrap() { mysql --defaults-extra-file="${MYSQL_CLIENT_DEFAULTS}" "$@"; }
+mysql_bootstrap() { mysql --defaults-extra-file="${MYSQL_CLIENT_DEFAULTS}"; }
 
 cleanup() {
     local status=$?
@@ -54,8 +54,8 @@ cleanup() {
 }
 
 wait_for_temporary_mysql() {
-    local attempt
-    for attempt in $(seq 1 60); do
+    local deadline=$((SECONDS + 60))
+    while (( SECONDS < deadline )); do
         if mysqladmin --protocol=socket --socket="${MYSQL_SOCKET}" -uroot ping --silent >/dev/null 2>&1; then
             return 0
         fi
@@ -76,7 +76,11 @@ trap 'exit 1' TERM INT
 umask 077
 
 printf '%s\n' 'Initializing MySQL data directory'
-mysqld --defaults-file="${MYSQL_CONFIG}" --initialize-insecure --datadir="${MYSQL_DATADIR}"
+mysqld --defaults-file="${MYSQL_CONFIG}" --initialize-insecure --datadir="${MYSQL_DATADIR}" &
+# Wait in the background form so a termination signal is handled at once.
+MYSQLD_PID=$!
+wait "${MYSQLD_PID}"
+MYSQLD_PID=''
 printf '%s\n' 'Starting socket-only MySQL server for first-run setup'
 mysqld --defaults-file="${MYSQL_CONFIG}" --datadir="${MYSQL_DATADIR}" --socket="${MYSQL_SOCKET}" \
     --pid-file=/run/mysql/mysqld-init.pid --skip-networking &

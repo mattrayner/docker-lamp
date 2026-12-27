@@ -29,6 +29,13 @@ for application/storage fencing in every failure mode. Keep one writer, avoid
 manual duplicate Pods, and use an external fencing/operational recovery
 procedure when the storage backend or failure model can permit split brain.
 
+The readiness probe runs `docker-lamp-healthcheck`, so the Service sends no
+traffic until Apache and MySQL both answer. It needs image
+1.1.0 or later; remove the probe if you deploy 1.0.0. There is deliberately no startup
+or liveness probe. Restarting a Pod during first-run initialization leaves
+its volume marked as interrupted, and the container already exits when a
+critical service stops.
+
 ## Storage and Secret projection
 
 ### Simple path
@@ -136,9 +143,11 @@ accounts. Do not expose MySQL merely for backup or migration.
 
 ## Automated-coverage map
 
-There is no Kubernetes cluster fixture, so this repository does not claim that
-`kubectl apply` is exercised. [`tests/test-kubernetes-manifest.sh`](../tests/test-kubernetes-manifest.sh)
-statically checks the manifest's Restricted fields, writable mounts,
+CI applies the template to a temporary [kind](https://kind.sigs.k8s.io/)
+cluster that enforces the Restricted policy, then checks HTTP, MySQL, and the
+live security settings. That covers kind's default storage only.
+[`tests/test-kubernetes-manifest.sh`](../tests/test-kubernetes-manifest.sh)
+also statically checks the manifest's Restricted fields, writable mounts,
 Secret-file wiring, and guide requirements. Operators must validate admission,
 CSI/NFS behavior, Secret projection, and PVC ownership in their cluster.
 

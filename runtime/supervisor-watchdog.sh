@@ -15,19 +15,22 @@ service_restarting() {
     [[ "${status}" == *" STARTING "* || "${status}" == *" STOPPING "* ]]
 }
 
+within_restart_grace() {
+    local service=$1
+
+    service_restarting "${service}" || return 1
+    if (( pid_missing_since[${service}] == 0 )); then
+        pid_missing_since[${service}]=${SECONDS}
+    fi
+    (( SECONDS - pid_missing_since[${service}] < RESTART_GRACE_SECONDS ))
+}
+
 service_alive() {
     local service=$1 pidfile=$2 pid
 
     if [[ ! -s "${pidfile}" ]]; then
         [[ "${service_seen[${service}]}" == 0 && $(( SECONDS - started_at )) -lt ${STARTUP_GRACE_SECONDS} ]] && return 0
-        if service_restarting "${service}"; then
-            if (( pid_missing_since[${service}] == 0 )); then
-                pid_missing_since[${service}]=${SECONDS}
-            fi
-            if (( SECONDS - pid_missing_since[${service}] < RESTART_GRACE_SECONDS )); then
-                return 0
-            fi
-        fi
+        within_restart_grace "${service}" && return 0
         printf 'Critical service %s did not create %s.\n' "${service}" "${pidfile}" >&2
         return 1
     fi
@@ -37,6 +40,8 @@ service_alive() {
         pid_missing_since[${service}]=0
         return 0
     fi
+    # A supervised restart can briefly leave the old process's PID file behind.
+    within_restart_grace "${service}" && return 0
     printf 'Critical service %s is not running.\n' "${service}" >&2
     return 1
 }

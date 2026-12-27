@@ -2,3 +2,4 @@
 tests/actual
 /openspec/
 .slim/deepwork/
+.env

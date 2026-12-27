@@ -34,6 +34,10 @@ require_manifest '              subPath: mysql'
 require_manifest '              value: /run/secrets/mysql-admin/password'
 require_manifest '            defaultMode: 0440'
 require_manifest '      targetPort: http'
+require_manifest '          readinessProbe:'
+require_manifest '              command: ["docker-lamp-healthcheck"]'
+! grep -Eq 'livenessProbe:|startupProbe:' "${manifest}" \
+    || { printf '%s\n' 'liveness and startup probes can interrupt first-run initialization' >&2; exit 1; }
 
 for expected in \
     'fsGroup' \

@@ -3,8 +3,15 @@ FROM ubuntu:${UBUNTU_VERSION} AS build
 
 ARG TARGETARCH
 
+# Changing a version also means changing its checksum. See AGENTS.md.
+ARG PHP_VERSION=8.5.14
+ARG PHP_SHA256=1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
+ARG APCU_VERSION=5.2.0
+ARG APCU_SHA256=3ee4330c8405c30f2befa8af0824d634cd8a08abf0393f999a56d2e44069281b
+ARG XDEBUG_VERSION=3.5.3
+ARG XDEBUG_SHA256=f073de91bea046106abf4d6071c963ea71e58571df6ce58948ceca89d121cb2d
+
 ENV DEBIAN_FRONTEND=noninteractive \
-    PHP_VERSION=8.5.12 \
     PHP_PREFIX=/opt/php
 
 # This is the primary fingerprint of the official PHP release-signing key.
@@ -18,12 +25,13 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         apache2 apache2-dev bison build-essential ca-certificates curl gpg gpg-agent gpgv \
-        libcurl4-openssl-dev libfreetype6-dev libjpeg-dev libonig-dev \
-        libpng-dev libsqlite3-dev libssl-dev libwebp-dev libxml2-dev libzip-dev pkg-config re2c \
+        libcurl4-openssl-dev libfreetype6-dev libgmp-dev libicu-dev libjpeg-dev libonig-dev \
+        libpng-dev libsodium-dev libsqlite3-dev libssl-dev libwebp-dev libxml2-dev libzip-dev pkg-config re2c \
         xz-utils zlib1g-dev; \
     rm -rf /var/lib/apt/lists/*; \
-    curl -fsSL --retry 3 --output /tmp/php.tar.xz "https://www.php.net/distributions/php-8.5.12.tar.xz"; \
-    curl -fsSL --retry 3 --output /tmp/php.tar.xz.asc "https://www.php.net/distributions/php-8.5.12.tar.xz.asc"; \
+    curl -fsSL --retry 3 --output /tmp/php.tar.xz "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz"; \
+    curl -fsSL --retry 3 --output /tmp/php.tar.xz.asc "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz.asc"; \
+    echo "${PHP_SHA256}  /tmp/php.tar.xz" | sha256sum -c -; \
     expected_fingerprint='D95C03BC702BE9515344AE3374E44BC9067701A5'; \
     curl -fsSL --retry 3 --output /tmp/php-keyring.gpg https://www.php.net/distributions/php-keyring.gpg; \
     gpg --batch --import /tmp/php-keyring.gpg; \
@@ -40,15 +48,25 @@ RUN set -eux; \
         --with-apxs2=/usr/bin/apxs2 \
         --disable-cgi \
         --enable-cli \
+        --enable-bcmath \
+        --enable-calendar \
+        --enable-exif \
         --enable-gd \
+        --enable-intl \
         --enable-mbstring \
+        --enable-pcntl \
+        --enable-soap \
+        --enable-sockets \
         --enable-xml \
         --with-curl \
         --with-freetype \
+        --with-gettext \
+        --with-gmp \
         --with-jpeg \
         --with-mysqli=mysqlnd \
         --with-pdo-mysql=mysqlnd \
         --with-openssl \
+        --with-sodium \
         --with-sqlite3 \
         --with-webp \
         --with-zip \
@@ -57,16 +75,18 @@ RUN set -eux; \
     make install; \
     install -d -m 0755 "${PHP_PREFIX}/etc/conf.d" /usr/local/share/php-build-metadata; \
     install -m 0644 php.ini-production "${PHP_PREFIX}/etc/php.ini"; \
-    curl -fsSL --retry 3 --output /tmp/apcu-5.1.28.tgz "https://pecl.php.net/get/apcu-5.1.28.tgz"; \
-    curl -fsSL --retry 3 --output /tmp/xdebug-3.5.3.tgz "https://pecl.php.net/get/xdebug-3.5.3.tgz"; \
-    tar -xzf /tmp/apcu-5.1.28.tgz -C /tmp; \
-    cd /tmp/apcu-5.1.28; \
+    curl -fsSL --retry 3 --output /tmp/apcu.tgz "https://pecl.php.net/get/apcu-${APCU_VERSION}.tgz"; \
+    echo "${APCU_SHA256}  /tmp/apcu.tgz" | sha256sum -c -; \
+    curl -fsSL --retry 3 --output /tmp/xdebug.tgz "https://pecl.php.net/get/xdebug-${XDEBUG_VERSION}.tgz"; \
+    echo "${XDEBUG_SHA256}  /tmp/xdebug.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/apcu.tgz -C /tmp; \
+    cd /tmp/apcu-${APCU_VERSION}; \
     "${PHP_PREFIX}/bin/phpize"; \
     ./configure --with-php-config="${PHP_PREFIX}/bin/php-config"; \
     make -j"$(nproc)"; \
     make install; \
-    tar -xzf /tmp/xdebug-3.5.3.tgz -C /tmp; \
-    cd /tmp/xdebug-3.5.3; \
+    tar -xzf /tmp/xdebug.tgz -C /tmp; \
+    cd /tmp/xdebug-${XDEBUG_VERSION}; \
     "${PHP_PREFIX}/bin/phpize"; \
     ./configure --with-php-config="${PHP_PREFIX}/bin/php-config"; \
     make -j"$(nproc)"; \
@@ -75,10 +95,12 @@ RUN set -eux; \
     "${PHP_PREFIX}/bin/php" --version > /usr/local/share/php-build-metadata/php-version.txt; \
     "${PHP_PREFIX}/bin/php-config" --configure-options > /usr/local/share/php-build-metadata/configure-options.txt; \
     "${PHP_PREFIX}/bin/php" -m | sort > /usr/local/share/php-build-metadata/modules.txt; \
+    find "${PHP_PREFIX}" /usr/lib/apache2/modules/libphp.so -type f \( -name '*.so' -o -path '*/bin/php' \) \
+        -exec strip --strip-unneeded {} +; \
     test -f /usr/lib/apache2/modules/libphp.so; \
     "${PHP_PREFIX}/bin/php" -m | grep -qx apcu; \
     "${PHP_PREFIX}/bin/php" -d zend_extension=xdebug.so -m | grep -qx xdebug; \
-    rm -rf /root/.gnupg /usr/src/php-* /tmp/apcu-5.1.28 /tmp/apcu-5.1.28.tgz /tmp/php.tar.xz /tmp/php.tar.xz.asc /tmp/php-keyring.gpg /tmp/php-release-keyring.gpg /tmp/xdebug-3.5.3 /tmp/xdebug-3.5.3.tgz
+    rm -rf /root/.gnupg /usr/src/php-* /tmp/apcu-${APCU_VERSION} /tmp/apcu.tgz /tmp/php.tar.xz /tmp/php.tar.xz.asc /tmp/php-keyring.gpg /tmp/php-release-keyring.gpg /tmp/xdebug-${XDEBUG_VERSION} /tmp/xdebug.tgz
 
 FROM scratch AS artifact
 

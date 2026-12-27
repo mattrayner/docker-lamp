@@ -26,6 +26,11 @@ validate_rootless_runtime() {
         || runtime_error "/var/lib/mysql must be a writable volume prepared for ${LAMP_UID}:${LAMP_GID}"
 }
 
+# These paths are written inside double quotes in a generated Apache file.
+apache_path_is_safe() {
+    [[ "$1" != *[$'\n\r"\\']* && "$1" != *'${'* ]]
+}
+
 validate_apache_root() {
     local requested_root=${APACHE_ROOT:-/app}
     local resolved_root
@@ -37,6 +42,8 @@ validate_apache_root() {
         /app|/app/*) ;;
         *) runtime_error "APACHE_ROOT must be below /app" ;;
     esac
+    apache_path_is_safe "${resolved_root}" \
+        || runtime_error "APACHE_ROOT contains unsupported characters"
     [[ -d "${resolved_root}" && -r "${resolved_root}" && -x "${resolved_root}" ]] \
         || runtime_error "APACHE_ROOT must be a readable directory"
     export APACHE_ROOT="${resolved_root}"
@@ -71,6 +78,25 @@ validate_php_configuration() {
         || runtime_error "PHP Xdebug configuration is unavailable"
 }
 
+validate_php_ini_values() {
+    local name value
+
+    # These values are written to a generated .ini file, so reject anything
+    # that could add a second directive.
+    for name in PHP_UPLOAD_MAX_FILESIZE PHP_POST_MAX_SIZE; do
+        value=${!name:-10M}
+        [[ "${value}" =~ ^[0-9]+[KMGkmg]?$ ]] \
+            || runtime_error "${name} must be a PHP size such as 10M"
+        export "${name}=${value}"
+    done
+    PHP_TIMEZONE=${PHP_TIMEZONE:-Europe/London}
+    [[ "${PHP_TIMEZONE}" =~ ^[A-Za-z0-9_+/-]+$ ]] \
+        || runtime_error "PHP_TIMEZONE must be a timezone name such as Europe/London"
+    /opt/php/bin/php -n -r 'exit(@timezone_open($argv[1]) ? 0 : 1);' -- "${PHP_TIMEZONE}" \
+        || runtime_error "PHP_TIMEZONE is not a timezone known to PHP"
+    export PHP_TIMEZONE
+}
+
 validate_apache_tls() {
     APACHE_TLS_ENABLED=$(validate_boolean APACHE_TLS_ENABLED 0)
     export APACHE_TLS_ENABLED
@@ -83,8 +109,7 @@ validate_apache_tls() {
         || runtime_error "APACHE_TLS_CERT_FILE must name a readable regular file"
     [[ -f "${APACHE_TLS_KEY_FILE}" && -r "${APACHE_TLS_KEY_FILE}" ]] \
         || runtime_error "APACHE_TLS_KEY_FILE must name a readable regular file"
-    [[ "${APACHE_TLS_CERT_FILE}" != *$'\n'* && "${APACHE_TLS_KEY_FILE}" != *$'\n'* \
-        && "${APACHE_TLS_CERT_FILE}" != *'"'* && "${APACHE_TLS_KEY_FILE}" != *'"'* ]] \
+    { apache_path_is_safe "${APACHE_TLS_CERT_FILE}" && apache_path_is_safe "${APACHE_TLS_KEY_FILE}"; } \
         || runtime_error "TLS file paths contain unsupported characters"
     openssl x509 -noout -in "${APACHE_TLS_CERT_FILE}" >/dev/null 2>&1 \
         || runtime_error "APACHE_TLS_CERT_FILE is not a valid certificate"

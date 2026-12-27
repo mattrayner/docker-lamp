@@ -1,19 +1,47 @@
-ARG PHP_ARTIFACT_IMAGE=mattrayner/lamp-php:8.5.12-ubuntu22.04-r1
+ARG PHP_ARTIFACT_IMAGE=mattrayner/lamp-php:8.5.14-ubuntu22.04-r1
 FROM ${PHP_ARTIFACT_IMAGE} AS php-artifact
+
+# This stage is identical in every variant so BuildKit can reuse it. It drops
+# MySQL's debug server, static libraries, headers and symbols, which more than
+# halve the size of the MySQL files.
+FROM ubuntu:24.04 AS mysql
+ARG TARGETARCH
+ARG MYSQL_VERSION=9.7.4
+ARG MYSQL_SHA256_AMD64=4959b6f54258f26b51f8012e806cec11f4d68cf2984c978081609bd5ace56d72
+ARG MYSQL_SHA256_ARM64=bd1035e35a1b2c39a9f5dd0447b2ad62a6acf809ac1a6fcaf854297b99b8ebfc
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+        amd64) mysql_arch=x86_64; mysql_sha256="${MYSQL_SHA256_AMD64}" ;; \
+        arm64) mysql_arch=aarch64; mysql_sha256="${MYSQL_SHA256_ARM64}" ;; \
+        *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends binutils ca-certificates curl xz-utils; \
+    mysql_name="mysql-${MYSQL_VERSION}-linux-glibc2.28-${mysql_arch}"; \
+    curl -fsSL --retry 3 --output /tmp/mysql.tar.xz \
+        "https://cdn.mysql.com/Downloads/MySQL-${MYSQL_VERSION%.*}/${mysql_name}.tar.xz"; \
+    echo "${mysql_sha256}  /tmp/mysql.tar.xz" | sha256sum -c -; \
+    mkdir /opt/mysql; \
+    tar -xJf /tmp/mysql.tar.xz -C /opt/mysql --strip-components=1 --no-same-owner \
+        --exclude='*/bin/mysqld-debug' --exclude='*/lib/plugin/debug' --exclude='*/lib/*.a' \
+        --exclude='*/include' --exclude='*/man'; \
+    find /opt/mysql/bin /opt/mysql/lib -type f \( -perm /111 -o -name '*.so*' \) \
+        -exec sh -c 'for f; do if head -c4 "$f" | grep -q ELF; then strip --strip-unneeded "$f"; fi; done' _ {} +; \
+    rm /tmp/mysql.tar.xz
 
 FROM ubuntu:22.04
 
-ARG TARGETARCH
-
 LABEL org.opencontainers.image.title="docker-lamp" \
       org.opencontainers.image.description="Ubuntu 22.04 LTS LAMP image with PHP 8.5 and MySQL 9.7 LTS" \
+      org.opencontainers.image.source="https://github.com/mattrayner/docker-lamp" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.base.name="ubuntu:22.04" \
       org.opencontainers.image.version="2204" \
       io.raynerdigital.php.version="8.5" \
       io.raynerdigital.mysql.version="9.7 LTS"
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    PHP_VERSION=8.5.12 \
+    PHP_VERSION=8.5.14 \
     MYSQL_VERSION=9.7 \
     PHP_UPLOAD_MAX_FILESIZE=10M \
     PHP_POST_MAX_SIZE=10M \
@@ -24,41 +52,54 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        apache2 ca-certificates curl libaio1 libcurl4 libfreetype6 libjpeg-turbo8 \
-        libncurses6 libnuma1 libonig5 libpng16-16 libsqlite3-0 libssl3 libtinfo6 libwebp7 libxml2 \
-        libzip4 openssl supervisor xz-utils zlib1g \
-    && case "${TARGETARCH}" in \
-        amd64) mysql_url='https://cdn.mysql.com/Downloads/MySQL-9.7/mysql-9.7.4-linux-glibc2.28-x86_64.tar.xz'; mysql_md5='dbc4f76f6bedab22a136af9ed846b2cf'; mysql_dir='mysql-9.7.4-linux-glibc2.28-x86_64' ;; \
-        arm64) mysql_url='https://cdn.mysql.com/Downloads/MySQL-9.7/mysql-9.7.4-linux-glibc2.28-aarch64.tar.xz'; mysql_md5='6c1ede742c21d4a4a74cc96b66a543e5'; mysql_dir='mysql-9.7.4-linux-glibc2.28-aarch64' ;; \
-        *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac \
-    && curl -fsSL --retry 3 --output /tmp/mysql.tar.xz "${mysql_url}" \
-    && echo "${mysql_md5}  /tmp/mysql.tar.xz" | md5sum -c - \
-    && tar -xJf /tmp/mysql.tar.xz -C /usr/local \
-    && ln -s "/usr/local/${mysql_dir}" /usr/local/mysql \
-    && ln -s /usr/local/mysql/bin/mysqld /usr/local/bin/mysqld \
-    && ln -s /usr/local/mysql/bin/mysql /usr/local/bin/mysql \
-    && ln -s /usr/local/mysql/bin/mysqladmin /usr/local/bin/mysqladmin \
-    && ln -s /usr/local/mysql/bin/mysqldump /usr/local/bin/mysqldump \
+        apache2 \
+        ca-certificates \
+        curl \
+        libaio1 \
+        libcurl4 \
+        libfreetype6 \
+        libgmp10 \
+        libicu70 \
+        libjpeg-turbo8 \
+        libncurses6 \
+        libnuma1 \
+        libonig5 \
+        libpng16-16 \
+        libsodium23 \
+        libsqlite3-0 \
+        libssl3 \
+        libtinfo6 \
+        libwebp7 \
+        libxml2 \
+        libzip4 \
+        openssl \
+        supervisor \
+        zlib1g \
     && (getent group 1000 >/dev/null || groupadd --gid 1000 lamp) \
     && useradd --non-unique --uid 1000 --gid 1000 --home-dir /nonexistent --shell /usr/sbin/nologin lamp \
     && curl -fsSL --retry 3 --output /tmp/composer.phar \
-       https://getcomposer.org/download/2.10.3/composer.phar \
-    && echo '7a2d379d5b8ffdaa028580ef26494c36d2feef4b178d3dd1473a4dbc5e17c8d6  /tmp/composer.phar' \
+       https://getcomposer.org/download/2.11.4/composer.phar \
+    && echo '564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de  /tmp/composer.phar' \
        | sha256sum -c - \
     && install -m 0755 /tmp/composer.phar /usr/local/bin/composer \
-    && rm /tmp/composer.phar /tmp/mysql.tar.xz \
+    && rm /tmp/composer.phar \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && rm -rf /var/lib/apt/lists/* /var/lib/mysql
+
+COPY --from=mysql /opt/mysql /usr/local/mysql
+RUN ln -s /usr/local/mysql/bin/mysqld /usr/local/mysql/bin/mysql \
+        /usr/local/mysql/bin/mysqladmin /usr/local/mysql/bin/mysqldump /usr/local/bin/
 
 COPY --from=php-artifact /opt/php /opt/php
 COPY --from=php-artifact /usr/lib/apache2/modules/libphp.so /usr/lib/apache2/modules/libphp.so
 COPY --from=php-artifact /usr/local/share/php-build-metadata /usr/local/share/php-build-metadata
 
-COPY --chmod=0644 2204/config/apache-site.conf /etc/apache2/sites-available/docker-lamp.conf
-COPY --chmod=0644 2204/config/adminer-index.php /usr/local/share/adminer/index.php
-COPY --chmod=0644 2204/config/supervisord.conf /etc/supervisor/supervisord.conf
+COPY --chmod=0644 runtime/config/apache-site.conf /etc/apache2/sites-available/docker-lamp.conf
+COPY --chmod=0644 runtime/config/adminer-index.php /usr/local/share/adminer/index.php
+COPY --chmod=0644 runtime/config/supervisord.conf /etc/supervisor/supervisord.conf
 COPY --chmod=755 runtime/entrypoint.sh /run.sh
+COPY --chmod=755 runtime/healthcheck.sh /usr/local/bin/docker-lamp-healthcheck
+COPY --chmod=755 runtime/run-services.sh /usr/local/lib/docker-lamp/run-services.sh
 COPY --chmod=755 runtime/lib.sh /usr/local/lib/docker-lamp/runtime.sh
 COPY --chmod=755 runtime/mysql-init.sh /usr/local/bin/mysql-init
 COPY --chmod=755 runtime/start-apache2.sh /usr/local/bin/start-apache2
@@ -92,10 +133,11 @@ RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /
     && rm -rf /var/www/html \
     && ln -s /app /var/www/html
 
-RUN install -d -m 0755 /usr/local/share/adminer \
+RUN install -d -m 0755 /usr/local/share/adminer /usr/local/share/docker-lamp \
+    && printf 'ok\n' > /usr/local/share/docker-lamp/health.txt \
     && curl -fsSL --retry 3 --output /usr/local/share/adminer/adminer.php \
-       https://github.com/vrana/adminer/releases/download/v6.1.2/adminer-6.1.2-mysql.php \
-    && echo '30d600b5d8750600b7cf7d8e4652f27d3bcd23ca6c9e1e6399a9b4a274fd7c0e  /usr/local/share/adminer/adminer.php' \
+       https://github.com/vrana/adminer/releases/download/v6.3.4/adminer-6.3.4-mysql.php \
+    && echo '381360f0f04268ef271cd8a1c4f8e709c689e875381e3b94512a1bdd6d44daa2  /usr/local/share/adminer/adminer.php' \
        | sha256sum -c - \
     && chmod 0644 /usr/local/share/adminer/adminer.php /usr/local/share/adminer/index.php
 
@@ -104,5 +146,9 @@ RUN chown -R 0:0 /app && chmod -R a-w /app
 
 VOLUME ["/var/lib/mysql"]
 EXPOSE 8080 8443 3306
+# First-run initialization and imports can be slow; failures during the start
+# period don't count, and the first success ends it early.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --start-interval=2s --retries=3 \
+    CMD ["docker-lamp-healthcheck"]
 USER 1000:1000
 CMD ["/run.sh"]
