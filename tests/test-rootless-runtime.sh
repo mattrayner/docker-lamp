@@ -660,9 +660,18 @@ run_unresponsive_init_shutdown_fixture() {
         "$(runtime_test_image)" -R 1000:1000 /state /imports >/dev/null
     container=$(rootless_resource_name "unresponsive-init-${SERVICE}")
     docker rm --force "${container}" >/dev/null 2>&1 || true
-    started=${SECONDS}
     restricted_run "${container}" --mount "type=bind,src=${state_root},dst=/var/lib/mysql" \
         --mount "type=bind,src=${imports_root},dst=/docker-entrypoint-initdb.d,readonly" -e MYSQL_ADMIN_PASS=unresponsive-init-password
+    # Time only the shutdown: creating the database first can be slow on a busy host.
+    for _ in $(seq 1 120); do
+        [[ "$(docker logs "${container}" 2>&1)" != *'Running trusted initialization imports'* ]] || break
+        [[ "$(docker inspect --format '{{.State.Running}}' "${container}")" == true ]] \
+            || fail "${container} stopped before running its import"
+        sleep 1
+    done
+    [[ "$(docker logs "${container}" 2>&1)" == *'Running trusted initialization imports'* ]] \
+        || fail "${container} did not reach its import"
+    started=${SECONDS}
     for _ in $(seq 1 55); do
         if [[ "$(docker inspect --format '{{.State.Running}}' "${container}")" == false ]]; then
             break
