@@ -62,6 +62,7 @@ jobs:
           bash tests/test-compose-project-name.sh
           bash tests/test-kubernetes-manifest.sh
           bash tests/test-static.sh
+          python3 tests/test-promote-release.py
 
   integration:
     needs: [plan, static]
@@ -446,128 +447,33 @@ jobs:
       # newer eligible release while updating convenience aliases.
       group: dockerhub-promotion
       cancel-in-progress: false
+    permissions:
+      contents: read
     env:
       IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/lamp
       PHP_ARTIFACT_IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/lamp-php
       RELEASE_TAG: ${{ github.event.release.tag_name }}
       RELEASE_ID: ${{ github.event.release.id }}
       RUN_ID: ${{ github.run_id }}
-      RUN_ATTEMPT: ${{ github.run_attempt }}
       MATRIX: ${{ needs.plan.outputs.matrix }}
       LATEST: ${{ needs.plan.outputs.latest }}
+      METADATA_DIR: promotion-metadata
 
     steps:
+      - name: Check out release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      # If this job fails, "Re-run failed jobs" publishes the same tested images.
       # Keep artifact directories separate: every matrix artifact contains a
       # candidate-metadata.json file with the same basename.
       - name: Download candidate metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: candidate-metadata-${{ github.run_id }}-${{ github.run_attempt }}-*
+          pattern: candidate-metadata-${{ github.run_id }}-*
           path: promotion-metadata
           merge-multiple: false
-
-      - name: Verify candidate metadata and prepare immutable inputs
-        run: |
-          set -Eeuo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-          from pathlib import Path
-
-          root = Path("promotion-metadata")
-          platforms = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
-          # (Ubuntu variant, PHP version) -> Ubuntu release, from the plan job.
-          images = {}
-          planned = set()
-          for entry in json.loads(os.environ["MATRIX"])["include"]:
-              images[(entry["version"], entry["php_version"])] = entry["ubuntu_version"]
-              planned.add((entry["version"], entry["php_version"], entry["architecture"]))
-          if planned != {(*image, architecture) for image in images for architecture in platforms}:
-              raise SystemExit("the build plan does not cover every architecture of every image")
-
-          def php_slug(php_version):
-              return "".join(php_version.split(".")[:2])
-          release_tag = os.environ["RELEASE_TAG"]
-          run_id = os.environ["RUN_ID"]
-          run_attempt = os.environ["RUN_ATTEMPT"]
-          image_name = os.environ["IMAGE_NAME"]
-          php_image_name = os.environ["PHP_ARTIFACT_IMAGE_NAME"]
-          release_slug = re.sub(r"[^A-Za-z0-9_.-]", "-", release_tag)[:48]
-          digest_pattern = re.compile(r"sha256:[0-9a-f]{64}$")
-
-          expected_names = {
-              f"candidate-metadata-{run_id}-{run_attempt}-{variant}-php{php_slug(php_version)}-{architecture}"
-              for variant, php_version in images
-              for architecture in platforms
-          }
-          files = sorted(root.rglob("candidate-metadata.json"))
-          if len(files) != len(expected_names):
-              raise SystemExit(f"expected {len(expected_names)} metadata files, found {len(files)}")
-          if {path.parent.name for path in files} != expected_names:
-              raise SystemExit("candidate metadata artifact directories are incomplete or unexpected")
-
-          records = {}
-          expected_top_level = {
-              "release_tag", "run_id", "run_attempt", "variant", "php_version", "platform",
-              "architecture", "php_artifact", "image",
-          }
-          expected_image_fields = {"reference", "digest", "immutable_reference"}
-          for path in files:
-              with path.open(encoding="utf-8") as metadata_file:
-                  record = json.load(metadata_file)
-              if set(record) != expected_top_level:
-                  raise SystemExit(f"{path}: unexpected metadata schema")
-              if record["release_tag"] != release_tag or record["run_id"] != run_id \
-                      or record["run_attempt"] != run_attempt:
-                  raise SystemExit(f"{path}: release or workflow identity does not match")
-
-              variant = record["variant"]
-              architecture = record["architecture"]
-              php_version = record["php_version"]
-              if (variant, php_version) not in images or architecture not in platforms \
-                      or record["platform"] != platforms[architecture]:
-                  raise SystemExit(f"{path}: unexpected variant or platform")
-              key = (variant, php_version, architecture)
-              if key in records:
-                  raise SystemExit(f"duplicate metadata for {variant}/{php_version}/{architecture}")
-
-              candidate_id = f"{release_slug}-run-{run_id}-{run_attempt}-{variant}-php{php_slug(php_version)}-{architecture}"
-              expected_php_reference = (
-                  f"{php_image_name}:php-{php_version}-ubuntu{images[(variant, php_version)]}-candidate-{candidate_id}"
-              )
-              expected_image_reference = f"{image_name}:candidate-{candidate_id}"
-              for image_key, expected_reference in (
-                  ("php_artifact", expected_php_reference),
-                  ("image", expected_image_reference),
-              ):
-                  image = record[image_key]
-                  if set(image) != expected_image_fields or image["reference"] != expected_reference \
-                          or not isinstance(image["digest"], str) \
-                          or not digest_pattern.fullmatch(image["digest"]) \
-                          or image["immutable_reference"] != f"{expected_reference}@{image['digest']}":
-                      raise SystemExit(f"{path}: invalid {image_key} candidate digest reference")
-              records[key] = record
-
-          if set(records) != planned:
-              raise SystemExit("candidate metadata coverage is incomplete or unexpected")
-
-          output = Path("promotion-inputs")
-          output.mkdir()
-          targets = []
-          for (variant, php_version), ubuntu_version in sorted(images.items()):
-              branch = ".".join(php_version.split(".")[:2])
-              for image_key, prefix in (("php_artifact", "php"), ("image", "lamp")):
-                  references = [
-                      records[(variant, php_version, architecture)][image_key]["immutable_reference"]
-                      for architecture in ("amd64", "arm64")
-                  ]
-                  (output / f"{prefix}-{variant}-php{branch}.refs").write_text(
-                      "\n".join(references) + "\n", encoding="utf-8"
-                  )
-              targets.append(f"{variant} {ubuntu_version} {branch} {php_version}\n")
-          (output / "targets").write_text("".join(targets), encoding="utf-8")
-          PY
 
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -575,210 +481,7 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Create immutable release manifests and eligible aliases
+      - name: Publish the release tags and move the latest tags
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -Eeuo pipefail
-          declare -a immutable_targets=()
-          declare -A intended_digests=()
-          declare -A planning_references=()
-          declare -A destination_states=()
-
-          calculate_intended_manifest_digest() {
-              local planning_reference=$1
-              local refs_file=$2
-              local -a refs
-              local planned_digest
-
-              mapfile -t refs < "${refs_file}"
-              [[ ${#refs[@]} -eq 2 ]] || {
-                  echo "expected two immutable candidate references in ${refs_file}" >&2
-                  return 1
-              }
-              # Buildx cannot calculate a reliable digest in dry-run mode. Push
-              # a unique plan tag, then use Docker Hub's assigned digest as the
-              # only intended manifest identity for the public destination.
-              # Do not delete plan references by manifest digest: the promoted
-              # destination deliberately reuses that digest, and registry
-              # deletion could remove the public manifest as well.
-              if ! docker buildx imagetools create --tag "${planning_reference}" "${refs[@]}"; then
-                  echo "failed to publish temporary manifest plan ${planning_reference}" >&2
-                  return 1
-              fi
-              if ! planned_digest=$(destination_digest "${planning_reference}"); then
-                  echo "failed to inspect temporary manifest plan ${planning_reference}" >&2
-                  return 1
-              fi
-              if [[ "${planned_digest}" == absent ]]; then
-                  echo "temporary manifest plan ${planning_reference} was not found after publishing" >&2
-                  return 1
-              fi
-              printf '%s\n' "${planned_digest}"
-          }
-
-          destination_digest() {
-              local target=$1
-
-              # Docker Hub's registry API distinguishes an absent tag (404)
-              # from authentication, transport, and other lookup failures.
-              # Do not treat an arbitrary imagetools error as an absent tag.
-              TARGET="${target}" python3 - <<'PY'
-          import base64
-          import json
-          import os
-          import re
-          import sys
-          import urllib.error
-          import urllib.parse
-          import urllib.request
-          from pathlib import Path
-
-          target = os.environ["TARGET"]
-          if ":" not in target:
-              raise SystemExit(f"invalid Docker Hub tag reference: {target}")
-          repository, tag = target.rsplit(":", 1)
-          if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*", repository):
-              raise SystemExit(f"invalid Docker Hub repository reference: {repository}")
-
-          config_path = Path.home() / ".docker" / "config.json"
-          try:
-              config = json.loads(config_path.read_text(encoding="utf-8"))
-              auth = next(
-                  value["auth"]
-                  for key, value in config.get("auths", {}).items()
-                  if "docker.io" in key and "auth" in value
-              )
-          except (OSError, KeyError, StopIteration, json.JSONDecodeError) as error:
-              raise SystemExit(f"unable to read Docker Hub credentials for manifest lookup: {error}")
-
-          basic_auth = "Basic " + auth
-          token_url = "https://auth.docker.io/token?" + urllib.parse.urlencode({
-              "service": "registry.docker.io",
-              "scope": f"repository:{repository}:pull",
-          })
-          try:
-              with urllib.request.urlopen(urllib.request.Request(
-                  token_url, headers={"Authorization": basic_auth}
-              )) as response:
-                  token = json.load(response)["token"]
-          except (OSError, KeyError, json.JSONDecodeError) as error:
-              raise SystemExit(f"unable to obtain Docker Hub manifest lookup token: {error}")
-
-          accept = ", ".join((
-              "application/vnd.oci.image.index.v1+json",
-              "application/vnd.docker.distribution.manifest.list.v2+json",
-              "application/vnd.oci.image.manifest.v1+json",
-              "application/vnd.docker.distribution.manifest.v2+json",
-          ))
-          manifest_url = f"https://registry-1.docker.io/v2/{repository}/manifests/{tag}"
-          request = urllib.request.Request(manifest_url, headers={
-              "Authorization": f"Bearer {token}",
-              "Accept": accept,
-          }, method="GET")
-          try:
-              with urllib.request.urlopen(request) as response:
-                  digest = response.headers.get("Docker-Content-Digest")
-          except urllib.error.HTTPError as error:
-              if error.code == 404:
-                  print("absent")
-                  raise SystemExit(0)
-              raise SystemExit(f"Docker Hub manifest lookup failed for {target}: HTTP {error.code}")
-          except OSError as error:
-              raise SystemExit(f"Docker Hub manifest lookup failed for {target}: {error}")
-
-          if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-              raise SystemExit(f"Docker Hub returned no valid manifest digest for {target}")
-          print(digest)
-          PY
-          }
-
-          plan_immutable_manifest() {
-              local target=$1
-              local refs_file=$2
-              local planning_reference=$3
-              local intended actual
-
-              if ! intended=$(calculate_intended_manifest_digest "${planning_reference}" "${refs_file}"); then
-                  return 1
-              fi
-              if ! actual=$(destination_digest "${target}"); then
-                  return 1
-              fi
-              if [[ "${actual}" != absent && "${actual}" != "${intended}" ]]; then
-                  echo "immutable destination ${target} differs from the tested candidate manifest" >&2
-                  return 1
-              fi
-              immutable_targets+=("${target}")
-              intended_digests["${target}"]=${intended}
-              planning_references["${target}"]=${planning_reference}
-              destination_states["${target}"]=${actual}
-          }
-
-          create_immutable_manifest() {
-              local target=$1
-              local planning_reference=${planning_references[${target}]}
-              local intended_digest=${intended_digests[${target}]}
-
-              docker buildx imagetools create --prefer-index=false --tag "${target}" \
-                  "${planning_reference}@${intended_digest}"
-          }
-
-          publish_alias() {
-              local alias=$1
-              local immutable_target=$2
-              local immutable_digest=${intended_digests[${immutable_target}]}
-
-              docker buildx imagetools create --prefer-index=false --tag "${alias}" \
-                  "${immutable_target}@${immutable_digest}"
-          }
-
-          while read -r variant ubuntu_version branch php_version; do
-              image="${variant}-php${branch}"
-              plan_immutable_manifest \
-                  "${PHP_ARTIFACT_IMAGE_NAME}:${php_version}-ubuntu${ubuntu_version}-r1-${RELEASE_TAG}" \
-                  "promotion-inputs/php-${image}.refs" \
-                  "${PHP_ARTIFACT_IMAGE_NAME}:promotion-plan-${RUN_ID}-${RUN_ATTEMPT}-php-${image}" </dev/null
-              plan_immutable_manifest \
-                  "${IMAGE_NAME}:${RELEASE_TAG}-${image}" \
-                  "promotion-inputs/lamp-${image}.refs" \
-                  "${IMAGE_NAME}:promotion-plan-${RUN_ID}-${RUN_ATTEMPT}-lamp-${image}" </dev/null
-          done < promotion-inputs/targets
-
-          # All immutable destinations are inspected before any write. A replay
-          # may no-op only when the registry already has the exact digest.
-          for target in "${immutable_targets[@]}"; do
-              if [[ "${destination_states[${target}]}" == absent ]]; then
-                  create_immutable_manifest "${target}"
-              fi
-          done
-          for target in "${immutable_targets[@]}"; do
-              [[ "$(destination_digest "${target}")" == "${intended_digests[${target}]}" ]] || {
-                  echo "immutable destination ${target} was not published with the intended digest" >&2
-                  exit 1
-              }
-          done
-
-          # Check GitHub immediately before aliases so queued or replayed older
-          # releases cannot advance them after a newer release is current.
-          if ! latest_release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.id'); then
-              echo "failed to fetch GitHub's current latest release before alias publication" >&2
-              exit 1
-          fi
-          if [[ ! "${latest_release_id}" =~ ^[0-9]+$ || ! "${RELEASE_ID}" =~ ^[0-9]+$ ]]; then
-              echo "failed to parse GitHub release ID before alias publication" >&2
-              exit 1
-          fi
-          if [[ "${latest_release_id}" != "${RELEASE_ID}" ]]; then
-              echo "This release is not GitHub's current latest release; skipping convenience aliases."
-              exit 0
-          fi
-          while read -r variant ubuntu_version branch php_version; do
-              publish_alias "${IMAGE_NAME}:latest-${variant}-php${branch}" \
-                  "${IMAGE_NAME}:${RELEASE_TAG}-${variant}-php${branch}" </dev/null
-          done < promotion-inputs/targets
-          # "latest" follows the newest LTS, never an interim Ubuntu release.
-          publish_alias "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${RELEASE_TAG}-${LATEST}"
+        run: python3 scripts/promote-release.py

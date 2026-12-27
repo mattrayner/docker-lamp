@@ -10,7 +10,7 @@ image, read [README.md](README.md) and
 | --- | --- |
 | `versions.env` | Pinned component versions, variant list, `latest` variant |
 | `php-builder/versions/` | One file per supported PHP branch: versions, checksums, signing keys, end of support |
-| `scripts/` | CI build plan and the upstream version check |
+| `scripts/` | CI build plan, release publishing and the upstream version check |
 | `php-builder/Dockerfile` | Builds PHP, APCu and Xdebug from source as an artifact image |
 | `2204/`, `2404/`, `2604/`, `2610/` | Final image Dockerfile per Ubuntu release |
 | `runtime/` | Entrypoint, shell library, health check, backup and restore tools |
@@ -146,3 +146,9 @@ Publishing a GitHub release (not a prerelease) makes the workflow push images
 to Docker Hub, including `latest` for the current latest release. Never
 create, publish or edit a release, push release tags or run `docker push`
 unless the maintainer asks for it in so many words.
+
+`scripts/promote-release.py` moves the public tags after every image passes.
+Docker Hub limits manifest reads per account, so keep its `GET` requests to one
+per candidate; `tests/test-promote-release.py` checks this. If only the
+`promote` job fails, use "Re-run failed jobs": it publishes the same tested
+images.
