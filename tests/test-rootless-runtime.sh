@@ -11,7 +11,7 @@ runtime_test_image() {
     if [[ "${PREBUILT_FINAL_IMAGES:-0}" == 1 ]]; then
         printf '%s' "${TEST_IMAGE}"
     else
-        printf 'docker-lamp-test:%s' "${SERVICE#web}"
+        printf 'docker-lamp-test:%s-php%s' "${SERVICE#web}" "${TEST_PHP_BRANCH}"
     fi
 }
 
@@ -530,12 +530,14 @@ run_mysql_lifecycle_fixture() {
 }
 
 run_mysql_bind_fixture() {
+    # The client uses a fixed alias on this project's own network, because a
+    # container name can exceed the 63 characters allowed in a hostname.
     local container peer_result
     container=$(rootless_resource_name "bind-${SERVICE}")
 
     docker rm --force "${container}" >/dev/null 2>&1 || true
     restricted_run "${container}" --tmpfs /var/lib/mysql:uid=1000,gid=1000,mode=0750 \
-        --network "${COMPOSE_NETWORK}" --network-alias "${container}" \
+        --network "${COMPOSE_NETWORK}" --network-alias bind-target \
         -e MYSQL_BIND_ADDRESS=0.0.0.0 -e MYSQL_ADMIN_PASS=phase2-bind-password \
         -e MYSQL_USER_NAME=app -e MYSQL_USER_DB=appdb -e MYSQL_USER_PASS=phase2-app-password
     wait_for_direct_service "${container}"
@@ -543,7 +545,7 @@ run_mysql_bind_fixture() {
         --skip-column-names --batch --execute "SELECT Host FROM mysql.user WHERE User = 'app'" | match -Fxq '%'
     peer_result=$(docker run --rm --network "${COMPOSE_NETWORK}" --entrypoint mysql \
         -e MYSQL_PWD=phase2-app-password "$(runtime_test_image)" \
-        --protocol=TCP -h "${container}" -P 3306 -uapp --connect-timeout=5 --skip-column-names --batch --execute 'SELECT 1')
+        --protocol=TCP -h bind-target -P 3306 -uapp --connect-timeout=5 --skip-column-names --batch --execute 'SELECT 1')
     [[ "${peer_result}" == 1 ]] || fail "${container} did not allow explicit non-loopback peer access"
     docker exec "${container}" bash -ec '
         grep -Fx "bind-address = 0.0.0.0" /run/mysql/docker-lamp.cnf
@@ -834,6 +836,8 @@ run_term_during_sql_import_fixture() {
 }
 
 run_phase3_transport_php_backup_fixture() {
+    local xdebug_enabled=1 xdebug_page='xdebug=on memory=17M'
+    [[ -n "${XDEBUG_VERSION}" ]] || { xdebug_enabled=0; xdebug_page='xdebug=off memory=17M'; }
     local container invalid http_binding https_binding http_port https_port
     container=$(rootless_resource_name "phase3-${SERVICE}")
     invalid=$(rootless_resource_name "phase3-invalid-tls-${SERVICE}")
@@ -845,7 +849,7 @@ run_phase3_transport_php_backup_fixture() {
     tls_root=$(mktemp -d)
     dump_file=$(mktemp)
     stderr_file=$(mktemp)
-    printf '%s\n' '<?php echo extension_loaded("xdebug") ? "xdebug=on memory=" . ini_get("memory_limit") : "xdebug=off";' > "${app_root}/xdebug.php"
+    printf '%s\n' '<?php echo extension_loaded("xdebug") ? "xdebug=on memory=" . ini_get("memory_limit") : "xdebug=off memory=" . ini_get("memory_limit");' > "${app_root}/xdebug.php"
     printf '%s\n' 'memory_limit = 17M' > "${override_root}/99-phase3.ini"
     make_fixture_world_readable "${app_root}" "${override_root}"
     # Keep the TLS directory traversable so the host can read the public cert
@@ -866,7 +870,7 @@ run_phase3_transport_php_backup_fixture() {
         --mount "type=bind,src=${tls_root},dst=/tls,readonly" \
         --publish 127.0.0.1::8080 --publish 127.0.0.1::8443 \
         -e "MYSQL_ADMIN_PASS=${password}" -e APACHE_TLS_ENABLED=1 \
-        -e APACHE_TLS_CERT_FILE=/tls/cert.pem -e APACHE_TLS_KEY_FILE=/tls/key.pem -e XDEBUG_ENABLED=1
+        -e APACHE_TLS_CERT_FILE=/tls/cert.pem -e APACHE_TLS_KEY_FILE=/tls/key.pem -e "XDEBUG_ENABLED=${xdebug_enabled}"
     wait_for_direct_service "${container}"
     http_binding=$(docker port "${container}" 8080/tcp)
     https_binding=$(docker port "${container}" 8443/tcp)
@@ -887,7 +891,7 @@ run_phase3_transport_php_backup_fixture() {
     curl --fail --silent --cacert "${tls_root}/cert.pem" --location --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" --connect-to "phase3.local:443:127.0.0.1:${https_port}" \
         http://phase3.local/xdebug.php \
-        | match -Fxq 'xdebug=on memory=17M'
+        | match -Fxq "${xdebug_page}"
     docker exec "${container}" env PHP_USER_OVERRIDES_DISABLED=1 XDEBUG_ENABLED=0 php -r \
         'exit(extension_loaded("xdebug") || ini_get("memory_limit") === "17M" ? 1 : 0);'
     docker exec "${container}" env MYSQL_PWD="${password}" mysql --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin \

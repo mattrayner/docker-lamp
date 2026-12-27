@@ -11,12 +11,13 @@ x-web: &web
 services:
   web2204:
     <<: *web
-    image: ${TEST_IMAGE:-docker-lamp-test:2204}
+    image: ${TEST_IMAGE:-docker-lamp-test:2204-php${TEST_PHP_BRANCH:-}}
     build:
       context: .
       dockerfile: ./2204/Dockerfile
       args:
-        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2204}
+        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2204-php${TEST_PHP_BRANCH:-}}
+        PHP_VERSION: ${TEST_PHP_VERSION:-}
     environment:
       MYSQL_ADMIN_PASS: test-admin-password-2204
       # Native AIO uses a host-global allocation limit; disable it only in the
@@ -25,12 +26,13 @@ services:
 
   web2404:
     <<: *web
-    image: ${TEST_IMAGE:-docker-lamp-test:2404}
+    image: ${TEST_IMAGE:-docker-lamp-test:2404-php${TEST_PHP_BRANCH:-}}
     build:
       context: .
       dockerfile: ./2404/Dockerfile
       args:
-        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2404}
+        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2404-php${TEST_PHP_BRANCH:-}}
+        PHP_VERSION: ${TEST_PHP_VERSION:-}
     environment:
       MYSQL_ADMIN_PASS: test-admin-password-2404
       # Native AIO uses a host-global allocation limit; disable it only in the
@@ -39,12 +41,13 @@ services:
 
   web2604:
     <<: *web
-    image: ${TEST_IMAGE:-docker-lamp-test:2604}
+    image: ${TEST_IMAGE:-docker-lamp-test:2604-php${TEST_PHP_BRANCH:-}}
     build:
       context: .
       dockerfile: ./2604/Dockerfile
       args:
-        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2604}
+        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2604-php${TEST_PHP_BRANCH:-}}
+        PHP_VERSION: ${TEST_PHP_VERSION:-}
     environment:
       MYSQL_ADMIN_PASS: test-admin-password-2604
       # Native AIO uses a host-global allocation limit; disable it only in the
@@ -53,12 +56,13 @@ services:
 
   web2610:
     <<: *web
-    image: ${TEST_IMAGE:-docker-lamp-test:2610}
+    image: ${TEST_IMAGE:-docker-lamp-test:2610-php${TEST_PHP_BRANCH:-}}
     build:
       context: .
       dockerfile: ./2610/Dockerfile
       args:
-        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2610}
+        PHP_ARTIFACT_IMAGE: ${TEST_PHP_ARTIFACT_IMAGE:-docker-lamp-php-artifact:2610-php${TEST_PHP_BRANCH:-}}
+        PHP_VERSION: ${TEST_PHP_VERSION:-}
     environment:
       MYSQL_ADMIN_PASS: test-admin-password-2610
       # Native AIO uses a host-global allocation limit; disable it only in the

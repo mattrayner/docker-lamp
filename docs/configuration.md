@@ -12,7 +12,8 @@ This page describes the source in this repository. Tags:
   `latest-2604-php8.5`, and `latest` (same as 26.04, the newest LTS).
 - `mattrayner/lamp:latest-2610-php8.5` (Ubuntu 26.10, an interim release
   supported until July 2027), from 1.1.0.
-- Versioned tags such as `mattrayner/lamp:1.1.0-2404-php8.5`.
+- The same tags ending in `-php8.3`, `-php8.4` and `-php8.6`, from 1.2.0.
+- Versioned tags such as `mattrayner/lamp:1.2.0-2404-php8.5`.
 
 The `1.0.0` images differ from this page. They ship an earlier PHP 8.5
 patch release, Composer 2.10.3 and Adminer 6.1.2, have fewer PHP extensions,
@@ -21,7 +22,7 @@ do not validate the `PHP_*` size and timezone values, and keep the MySQL
 password variables in the Apache and PHP environment on restarts after first
 initialization. Upgrade to 1.1.0 or later.
 
-Current source: PHP 8.5.14, MySQL 9.7.4 LTS, Composer 2.11.4, Adminer 6.3.4.
+Current source: PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1, MySQL 9.7.4 LTS, Composer 2.11.4, Adminer 6.3.4.
 Platforms: `linux/amd64` and `linux/arm64`.
 
 ## Environment variables
@@ -80,7 +81,7 @@ Read at every start.
 | `PHP_POST_MAX_SIZE` | `10M` | Digits with optional `K`, `M` or `G` | `post_max_size` |
 | `PHP_TIMEZONE` | `Europe/London` | Timezone name known to PHP | `date.timezone` |
 | `PHP_USER_OVERRIDES_DISABLED` | `0` | `0` or `1` | `1` ignores `/etc/docker-lamp/php/conf.d` |
-| `XDEBUG_ENABLED` | `0` | `0` or `1` | `1` loads Xdebug for Apache and the CLI |
+| `XDEBUG_ENABLED` | `0` | `0` or `1` | `1` loads Xdebug for Apache and the CLI. Not available for PHP 8.6 yet |
 | `XDEBUG_MODE`, `XDEBUG_CONFIG` | Xdebug's own | See [Xdebug settings](https://xdebug.org/docs/all_settings) | Configure Xdebug when enabled |
 
 Your `.ini` files load after the values above, so they override them.
@@ -141,7 +142,8 @@ dumps. Adminer is at `/adminer/`.
 `sockets` `sodium` `sqlite3` `xml` `zip` and OPcache, along with PHP's
 default extensions. `pcntl` works only on the command line, not in web
 requests. `xdebug` is included but not loaded unless
-`XDEBUG_ENABLED=1`.
+`XDEBUG_ENABLED=1`. The PHP 8.6 image has no `xdebug`, because no stable release
+supports it yet.
 
 ## Health status
 
@@ -191,6 +193,7 @@ the variable or path named in the message.
 | `APACHE_ROOT must be a readable directory` | Not a directory, or no read or execute permission | Fix the path or permissions |
 | `<NAME> must be 0 or 1` | Another value in an on/off setting | Use `0` or `1` |
 | `/etc/docker-lamp/php/conf.d must be a readable directory` | Override mount is unreadable or not a directory | Fix permissions, or set `PHP_USER_OVERRIDES_DISABLED=1` |
+| `XDEBUG_ENABLED=1 is not available: no Xdebug release supports PHP 8.6 yet` | The image was built without Xdebug | Remove `XDEBUG_ENABLED`, or use a PHP 8.5 tag to debug |
 | `PHP Xdebug configuration is unavailable` | `/etc/docker-lamp/php/xdebug-enabled` is missing or unreadable | Do not mount over `/etc/docker-lamp/php`; mount only `conf.d` |
 | `<NAME> must be a PHP size such as 10M` | Bad `PHP_UPLOAD_MAX_FILESIZE` or `PHP_POST_MAX_SIZE` | Use digits with optional `K`, `M` or `G` |
 | `PHP_TIMEZONE must be a timezone name such as Europe/London` | Unsupported characters | Use a timezone name |
