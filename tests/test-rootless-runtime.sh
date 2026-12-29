@@ -315,7 +315,7 @@ run_credential_environment_fixture() {
 run_invalid_php_values_fixture() {
     local setting output
     # Unusual but valid values must keep working.
-    web_exec env PHP_POST_MAX_SIZE=0 PHP_UPLOAD_MAX_FILESIZE=64m PHP_TIMEZONE=Etc/GMT+1 bash -c \
+    web_exec env PHP_POST_MAX_SIZE=0 PHP_UPLOAD_MAX_FILESIZE=64m PHP_TIMEZONE=Etc/GMT+1 PHP_MEMORY_LIMIT=-1 bash -c \
         'source /usr/local/lib/docker-lamp/runtime.sh; validate_php_ini_values' \
         || fail "${SERVICE} rejected valid PHP settings"
     local -a invalid=(
@@ -323,6 +323,8 @@ run_invalid_php_values_fixture() {
         'PHP_TIMEZONE=Not/AZone'
         $'PHP_UPLOAD_MAX_FILESIZE=10M\nauto_prepend_file=/tmp/x'
         'PHP_POST_MAX_SIZE=lots'
+        'PHP_MEMORY_LIMIT=-2'
+        $'PHP_MEMORY_LIMIT=1G\nauto_prepend_file=/tmp/x'
     )
 
     for setting in "${invalid[@]}"; do
@@ -393,10 +395,13 @@ run_disabled_php_overrides_fixture() {
     docker rm --force "${container}" >/dev/null 2>&1 || true
     restricted_run "${container}" --tmpfs /var/lib/mysql:uid=1000,gid=1000,mode=0750 \
         --mount "type=bind,src=${override_root},dst=/etc/docker-lamp/php/conf.d,readonly" \
-        -e "MYSQL_ADMIN_PASS=overrides-disabled-password-${SERVICE}" -e PHP_USER_OVERRIDES_DISABLED=1
+        -e "MYSQL_ADMIN_PASS=overrides-disabled-password-${SERVICE}" -e PHP_USER_OVERRIDES_DISABLED=1 \
+        -e PHP_MEMORY_LIMIT=300M
     wait_for_direct_service "${container}"
     docker exec "${container}" env PHP_USER_OVERRIDES_DISABLED=1 php -r \
         'exit(extension_loaded("xdebug") ? 1 : 0);'
+    [[ "$(docker exec "${container}" php -r 'echo ini_get("memory_limit");')" == 300M ]] \
+        || fail "${container} did not apply PHP_MEMORY_LIMIT"
     docker rm --force "${container}" >/dev/null
     chmod 700 "${override_root}"
     rmdir "${override_root}"

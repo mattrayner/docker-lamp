@@ -63,6 +63,7 @@ jobs:
           bash tests/test-kubernetes-manifest.sh
           bash tests/test-static.sh
           python3 tests/test-promote-release.py
+          python3 tests/test-check-updates.py
 
   integration:
     needs: [plan, static]

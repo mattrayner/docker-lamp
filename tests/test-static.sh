@@ -50,6 +50,7 @@ for branch in "${php_branches[@]}"; do
         [[ "$(value "${component}_SHA256")" =~ ^[0-9a-f]{64}$ ]] || problem "${file} has an invalid ${component}_SHA256"
     done
     require README.md "| ${branch} | ${php_versions[${branch}]} |"
+    require docs/docker-hub.md "| ${branch} | \`php${branch}\` |"
 done
 
 # Shared instructions must not drift between variants, so compare everything
@@ -78,6 +79,7 @@ for variant in "${variants[@]}"; do
 
     require docker-compose.test.yml "  web${variant}:"
     require README.md "mattrayner/lamp:latest-${variant}-php${DEFAULT_PHP_BRANCH}"
+    require docs/docker-hub.md "| \`${variant}\` |"
 done
 
 # CI builds every PHP branch on every Ubuntu release for both architectures.

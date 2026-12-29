@@ -15,20 +15,6 @@ services:
       - mysql-data:/var/lib/mysql
     # Gives MySQL time to shut down cleanly.
     stop_grace_period: 75s
-    healthcheck:
-      # Written out in full because 1.0.0 images have no built-in check. With a
-      # later image you can delete this whole healthcheck block.
-      # /adminer is a redirect, so no application code runs.
-      test:
-        - CMD-SHELL
-        - >-
-          curl -fsS --noproxy '*' -o /dev/null --max-time 4 http://127.0.0.1:8080/adminer
-          && mysqladmin --no-defaults --protocol=socket
-          --socket=/run/mysql/mysqld.sock --connect-timeout=4 ping >/dev/null 2>&1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 300s
 
 volumes:
   mysql-data:

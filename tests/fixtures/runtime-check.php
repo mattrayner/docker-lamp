@@ -19,6 +19,7 @@ function report_check(string $name, callable $check): bool
 $passed = true;
 echo 'upload_max_filesize=' . ini_get('upload_max_filesize') . "\n";
 echo 'post_max_size=' . ini_get('post_max_size') . "\n";
+echo 'memory_limit=' . ini_get('memory_limit') . "\n";
 echo 'timezone=' . ini_get('date.timezone') . "\n";
 echo 'xdebug=' . (extension_loaded('xdebug') ? 'enabled' : 'disabled') . "\n";
 

@@ -13,6 +13,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # Accept a tarball only when its checksum matches and one of this branch's
 # release managers signed it. Keep the keyring isolated to those keys.
+# Ubuntu's mirrors sometimes answer pipelined requests with HTTP 400, so every
+# download below turns pipelining off.
 RUN set -eux; \
     . /tmp/php-branch.env; \
     case "${TARGETARCH}" in \
@@ -21,16 +23,16 @@ RUN set -eux; \
         *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     apt-get update; \
-    apt-get install -y --no-install-recommends \
+    apt-get -o Acquire::http::Pipeline-Depth=0 install -y --no-install-recommends \
         apache2 apache2-dev bison build-essential ca-certificates curl gpg gpg-agent gpgv \
         libcurl4-openssl-dev libfreetype6-dev libgmp-dev libicu-dev libjpeg-dev libonig-dev \
         libpng-dev libsodium-dev libsqlite3-dev libssl-dev libwebp-dev libxml2-dev libzip-dev pkg-config re2c \
         xz-utils zlib1g-dev; \
     rm -rf /var/lib/apt/lists/*; \
-    curl -fsSL --retry 5 --retry-all-errors --output /tmp/php.tar.xz "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz"; \
-    curl -fsSL --retry 5 --retry-all-errors --output /tmp/php.tar.xz.asc "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz.asc"; \
+    curl -fsSL --retry 8 --retry-all-errors --output /tmp/php.tar.xz "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz"; \
+    curl -fsSL --retry 8 --retry-all-errors --output /tmp/php.tar.xz.asc "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz.asc"; \
     echo "${PHP_SHA256}  /tmp/php.tar.xz" | sha256sum -c -; \
-    curl -fsSL --retry 5 --retry-all-errors --output /tmp/php-keyring.gpg https://www.php.net/distributions/php-keyring.gpg; \
+    curl -fsSL --retry 8 --retry-all-errors --output /tmp/php-keyring.gpg https://www.php.net/distributions/php-keyring.gpg; \
     gpg --batch --import /tmp/php-keyring.gpg; \
     gpg --batch --export ${PHP_SIGNING_KEYS} > /tmp/php-release-keyring.gpg; \
     gpgv --status-fd=1 --keyring /tmp/php-release-keyring.gpg /tmp/php.tar.xz.asc /tmp/php.tar.xz > /tmp/php-signature.txt; \
@@ -73,7 +75,7 @@ RUN set -eux; \
     make install; \
     install -d -m 0755 "${PHP_PREFIX}/etc/conf.d" /usr/local/share/php-build-metadata; \
     install -m 0644 php.ini-production "${PHP_PREFIX}/etc/php.ini"; \
-    curl -fsSL --retry 5 --retry-all-errors --output /tmp/apcu.tgz "https://pecl.php.net/get/apcu-${APCU_VERSION}.tgz"; \
+    curl -fsSL --retry 8 --retry-all-errors --output /tmp/apcu.tgz "https://pecl.php.net/get/apcu-${APCU_VERSION}.tgz"; \
     echo "${APCU_SHA256}  /tmp/apcu.tgz" | sha256sum -c -; \
     tar -xzf /tmp/apcu.tgz -C /tmp; \
     cd /tmp/apcu-${APCU_VERSION}; \
@@ -82,7 +84,7 @@ RUN set -eux; \
     make -j"$(nproc)"; \
     make install; \
     if [ -n "${XDEBUG_VERSION}" ]; then \
-        curl -fsSL --retry 5 --retry-all-errors --output /tmp/xdebug.tgz "https://pecl.php.net/get/xdebug-${XDEBUG_VERSION}.tgz"; \
+        curl -fsSL --retry 8 --retry-all-errors --output /tmp/xdebug.tgz "https://pecl.php.net/get/xdebug-${XDEBUG_VERSION}.tgz"; \
         echo "${XDEBUG_SHA256}  /tmp/xdebug.tgz" | sha256sum -c -; \
         tar -xzf /tmp/xdebug.tgz -C /tmp; \
         cd "/tmp/xdebug-${XDEBUG_VERSION}"; \

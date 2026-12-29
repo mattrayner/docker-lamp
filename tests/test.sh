@@ -28,6 +28,7 @@ for variant in "${VARIANTS[@]}"; do
     test_operating_system
     test_cli_php
     test_apache_php_and_rewrite
+    test_response_headers
     test_static_serving
     test_php_runtime_dependencies
     test_no_php7

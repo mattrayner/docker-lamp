@@ -278,6 +278,21 @@ test_apache_php_and_rewrite() {
     [[ "${response}" == *"extensions=ok"* ]] || fail "Apache PHP extensions are not loaded"
 }
 
+test_response_headers() {
+    local headers page
+
+    echo "Checking .htaccess headers and hidden version numbers"
+    resolve_web_port
+    headers=$(curl --fail --silent --show-error --max-time 10 --output /dev/null --dump-header - \
+        "http://127.0.0.1:${WEB_PORT}/rewrite-check/php85" | tr -d '\r')
+    match -Fxq 'X-Docker-Lamp-Test: headers' <<< "${headers}" || fail "mod_headers is not available to .htaccess"
+    match -Eiq '^Expires: ' <<< "${headers}" || fail "mod_expires is not available to .htaccess"
+    match -Fxq 'Server: Apache' <<< "${headers}" || fail "Apache reveals its version"
+    ! match -Eiq '^X-Powered-By:' <<< "${headers}" || fail "PHP reveals its version"
+    page=$(curl --silent --show-error --max-time 10 "http://127.0.0.1:${WEB_PORT}/missing-page")
+    ! match -Eq 'Apache/[0-9]' <<< "${page}" || fail "Apache error pages reveal its version"
+}
+
 test_static_serving() {
     local response
 
@@ -295,6 +310,7 @@ test_php_runtime_dependencies() {
     local -a expected_results=(
         'upload_max_filesize=10M'
         'post_max_size=10M'
+        'memory_limit=128M'
         'timezone=Europe/London'
         'xdebug=disabled'
         'apcu=ok'

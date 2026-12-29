@@ -1,3 +1,13 @@
+# 1.3.0
+
+- Support `Header` and `Expires` rules in `.htaccess`. Without Apache's `headers` and `expires` modules, one such line made the whole site return a 500 error.
+- Add `PHP_MEMORY_LIMIT` to change PHP's memory limit without a mounted `.ini` file.
+- Stop revealing the Apache and PHP versions in response headers and error pages. To send `X-Powered-By` again, set `expose_php = On` in your own `.ini` file.
+- Remove Pebble, an unused service manager in the Ubuntu 26.04 and 26.10 base images. It had known vulnerabilities and no package updates.
+- Explain how to [add a PHP extension](docs/configuration.md#adding-an-extension).
+- Fix the daily update check failing when GitHub limits anonymous requests, and keep retrying interrupted build downloads for longer.
+- Fix image builds failing at random when an Ubuntu mirror answers `400 Bad Request`.
+
 # 1.2.1
 
 - Publish images without exceeding Docker Hub's rate limit, and allow a failed publish to be repeated. The 1.2.0 images were never published; 1.2.1 includes all of its changes.
