@@ -10,6 +10,8 @@ ARG TARGETARCH
 ARG MYSQL_VERSION=9.7.4
 ARG MYSQL_SHA256_AMD64=4959b6f54258f26b51f8012e806cec11f4d68cf2984c978081609bd5ace56d72
 ARG MYSQL_SHA256_ARM64=bd1035e35a1b2c39a9f5dd0447b2ad62a6acf809ac1a6fcaf854297b99b8ebfc
+# Ubuntu's mirrors sometimes answer pipelined requests with HTTP 400, so every
+# download below turns pipelining off.
 RUN set -eux; \
     case "${TARGETARCH}" in \
         amd64) mysql_arch=x86_64; mysql_sha256="${MYSQL_SHA256_AMD64}" ;; \
@@ -17,9 +19,9 @@ RUN set -eux; \
         *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     apt-get update; \
-    apt-get install -y --no-install-recommends binutils ca-certificates curl xz-utils; \
+    apt-get -o Acquire::http::Pipeline-Depth=0 install -y --no-install-recommends binutils ca-certificates curl xz-utils; \
     mysql_name="mysql-${MYSQL_VERSION}-linux-glibc2.28-${mysql_arch}"; \
-    curl -fsSL --retry 5 --retry-all-errors --output /tmp/mysql.tar.xz \
+    curl -fsSL --retry 8 --retry-all-errors --output /tmp/mysql.tar.xz \
         "https://cdn.mysql.com/Downloads/MySQL-${MYSQL_VERSION%.*}/${mysql_name}.tar.xz"; \
     echo "${mysql_sha256}  /tmp/mysql.tar.xz" | sha256sum -c -; \
     mkdir /opt/mysql; \
@@ -55,9 +57,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/usr/local/bin:/opt/php/bin:${PATH}
 
 # Upgrade first: security fixes reach the Ubuntu archive before the base image.
+# Pebble is a service manager that newer base images carry outside any package,
+# so it never gets those fixes. Nothing here uses it.
 RUN apt-get update \
-    && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends \
+    && apt-get -o Acquire::http::Pipeline-Depth=0 upgrade -y \
+    && apt-get -o Acquire::http::Pipeline-Depth=0 install -y --no-install-recommends \
         apache2 \
         ca-certificates \
         curl \
@@ -87,12 +91,13 @@ RUN apt-get update \
     && ln -s libaio.so.1t64 "${libaio_dir}/libaio.so.1" \
     && (getent group 1000 >/dev/null || groupadd --gid 1000 lamp) \
     && useradd --non-unique --uid 1000 --gid 1000 --home-dir /nonexistent --shell /usr/sbin/nologin lamp \
-    && curl -fsSL --retry 5 --retry-all-errors --output /tmp/composer.phar \
+    && curl -fsSL --retry 8 --retry-all-errors --output /tmp/composer.phar \
        https://getcomposer.org/download/2.11.4/composer.phar \
     && echo '564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de  /tmp/composer.phar' \
        | sha256sum -c - \
     && install -m 0755 /tmp/composer.phar /usr/local/bin/composer \
     && rm /tmp/composer.phar \
+    && rm -f /usr/bin/pebble \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && rm -rf /var/lib/apt/lists/* /var/lib/mysql
 
@@ -123,6 +128,7 @@ COPY --chmod=755 runtime/docker-lamp-restore /usr/local/bin/docker-lamp-restore
 
 RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /etc/apache2/mods-available/php.load \
     && rm -f /opt/php/etc/conf.d/*xdebug*.ini \
+    && printf '%s\n' 'expose_php = Off' > /opt/php/etc/conf.d/00-docker-lamp.ini \
     && printf '%s\n' \
         '<IfModule php_module>' \
         '    <FilesMatch "\\.php$">' \
@@ -134,7 +140,7 @@ RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /
         '    DirectoryIndex index.php index.html' \
         '</IfModule>' > /etc/apache2/mods-available/php.conf \
     && a2dismod mpm_event \
-    && a2enmod mpm_prefork php rewrite ssl \
+    && a2enmod expires headers mpm_prefork php rewrite ssl \
     && printf '%s\n' 'ServerName localhost' > /etc/apache2/conf-available/docker-lamp-servername.conf \
     && a2enconf docker-lamp-servername \
     && a2dissite 000-default \
@@ -149,7 +155,7 @@ RUN printf '%s\n' 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /
 
 RUN install -d -m 0755 /usr/local/share/adminer /usr/local/share/docker-lamp \
     && printf 'ok\n' > /usr/local/share/docker-lamp/health.txt \
-    && curl -fsSL --retry 5 --retry-all-errors --output /usr/local/share/adminer/adminer.php \
+    && curl -fsSL --retry 8 --retry-all-errors --output /usr/local/share/adminer/adminer.php \
        https://github.com/vrana/adminer/releases/download/v6.3.4/adminer-6.3.4-mysql.php \
     && echo '381360f0f04268ef271cd8a1c4f8e709c689e875381e3b94512a1bdd6d44daa2  /usr/local/share/adminer/adminer.php' \
        | sha256sum -c - \

@@ -17,6 +17,7 @@ image, read [README.md](README.md) and
 | `runtime/config/` | Apache, Adminer and Supervisor config shared by all variants |
 | `app/` | Default page served when nothing is mounted at `/app` |
 | `tests/` | Static, integration and rootless runtime tests |
+| `docs/docker-hub.md` | Text of the Docker Hub page, which cannot use relative links |
 | `docker-compose.test.yml` | One test service per variant |
 | `kubernetes/`, `docs/kubernetes.md` | Deployment template and its guide |
 | `examples/` | Application examples and the Compose starter |
@@ -113,8 +114,8 @@ its security support ends.
   and `PHP_SECURITY_UNTIL`. Leave both `XDEBUG_` values empty if no stable
   Xdebug supports the branch. Run `make test-full` with `TEST_PHP_BRANCH` set.
 - **Remove:** delete the file.
-- **Either way:** update the PHP table in `README.md`, the tags in
-  `docs/configuration.md`, and `CHANGELOG.md`.
+- **Either way:** update the PHP tables in `README.md` and
+  `docs/docker-hub.md`, the tags in `docs/configuration.md`, and `CHANGELOG.md`.
 - **Default:** `DEFAULT_PHP_BRANCH` in `versions.env` sets what `latest` points
   to. Change it only to a branch with a stable Xdebug, and update the
   Dockerfile defaults and the documented tags with it.
@@ -131,7 +132,7 @@ The variant name is the release without the dot, such as `2704` for 27.04.
 | `docker-compose.test.yml` | Add a `webNNNN` service |
 | `.github/workflows/publish-release.yml` | No change; `scripts/build-matrix.sh` reads `versions.env` |
 | `README.md` | Image version table, noting that the tag is unpublished until the next release |
-| `docs/configuration.md` | Tag list |
+| `docs/configuration.md`, `docs/docker-hub.md` | Tag list |
 | `examples/` | Only if the recommended tag changes |
 | `CHANGELOG.md` | Entry |
 

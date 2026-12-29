@@ -79,6 +79,7 @@ Read at every start.
 | --- | --- | --- | --- |
 | `PHP_UPLOAD_MAX_FILESIZE` | `10M` | Digits with optional `K`, `M` or `G` | `upload_max_filesize` |
 | `PHP_POST_MAX_SIZE` | `10M` | Digits with optional `K`, `M` or `G` | `post_max_size` |
+| `PHP_MEMORY_LIMIT` | PHP's own, `128M` | Digits with optional `K`, `M` or `G`, or `-1` for no limit | `memory_limit`, for web requests and the command line. From 1.3.0 |
 | `PHP_TIMEZONE` | `Europe/London` | Timezone name known to PHP | `date.timezone` |
 | `PHP_USER_OVERRIDES_DISABLED` | `0` | `0` or `1` | `1` ignores `/etc/docker-lamp/php/conf.d` |
 | `XDEBUG_ENABLED` | `0` | `0` or `1` | `1` loads Xdebug for Apache and the CLI. Not available for PHP 8.6 yet |
@@ -145,6 +146,54 @@ requests. `xdebug` is included but not loaded unless
 `XDEBUG_ENABLED=1`. The PHP 8.6 image has no `xdebug`, because no stable release
 supports it yet.
 
+There is no mail server in the image, so PHP's `mail()` does not work. Send
+mail through an SMTP library or your CMS's SMTP settings.
+
+### Adding an extension
+
+Build a small image of your own on top of this one. This Dockerfile adds
+[redis](https://pecl.php.net/package/redis) from PECL:
+
+```dockerfile
+FROM mattrayner/lamp:latest-2404-php8.5
+
+USER root
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends autoconf build-essential; \
+    curl -fsSL --output /tmp/redis.tgz https://pecl.php.net/get/redis-6.4.0.tgz; \
+    echo 'd57629a0f312a0b5e6ff7c8b68c57774c743904682ee0e7ac13a2f050cd1a97a  /tmp/redis.tgz' | sha256sum -c -; \
+    tar -xzf /tmp/redis.tgz -C /tmp; \
+    cd /tmp/redis-6.4.0; \
+    phpize; \
+    ./configure; \
+    make -j"$(nproc)"; \
+    make install; \
+    echo 'extension=redis.so' > /opt/php/etc/conf.d/30-redis.ini; \
+    apt-get purge -y --auto-remove autoconf build-essential; \
+    rm -rf /tmp/* /var/lib/apt/lists/*
+USER 1000:1000
+```
+
+Build it with `docker build -t my-lamp .`, use `my-lamp` in place of the
+image name, and check it with `docker exec CONTAINER php -m`.
+
+- For another extension, change the name, version and SHA-256. Get the
+  checksum by downloading the file and running `sha256sum` on it.
+- Some extensions need a library too. Install its `-dev` package with the
+  build tools, and keep the library itself installed.
+- Always end with `USER 1000:1000`. The container refuses to start as root.
+- Rebuild when you change the PHP version. An extension works only with the
+  PHP branch it was built for.
+- Ubuntu's own `php-*` packages do not work here, because PHP is built from
+  source.
+
+## Apache modules
+
+These work in `.htaccess` as well as Apache's defaults: `rewrite`, and from
+1.3.0 `headers` and `expires`. To enable another, run
+`a2enmod NAME` in your own image between `USER root` and `USER 1000:1000`.
+
 ## Health status
 
 The image's `HEALTHCHECK` runs `docker-lamp-healthcheck` every 30 seconds
@@ -196,6 +245,7 @@ the variable or path named in the message.
 | `XDEBUG_ENABLED=1 is not available: no Xdebug release supports PHP 8.6 yet` | The image was built without Xdebug | Remove `XDEBUG_ENABLED`, or use a PHP 8.5 tag to debug |
 | `PHP Xdebug configuration is unavailable` | `/etc/docker-lamp/php/xdebug-enabled` is missing or unreadable | Do not mount over `/etc/docker-lamp/php`; mount only `conf.d` |
 | `<NAME> must be a PHP size such as 10M` | Bad `PHP_UPLOAD_MAX_FILESIZE` or `PHP_POST_MAX_SIZE` | Use digits with optional `K`, `M` or `G` |
+| `PHP_MEMORY_LIMIT must be a PHP size such as 256M, or -1 for no limit` | Bad value | Use digits with optional `K`, `M` or `G`, or `-1` |
 | `PHP_TIMEZONE must be a timezone name such as Europe/London` | Unsupported characters | Use a timezone name |
 | `PHP_TIMEZONE is not a timezone known to PHP` | Unknown timezone | Use a name from [PHP's list](https://www.php.net/manual/en/timezones.php) |
 | `generated Apache configuration is invalid` | `apache2 -t` rejected the configuration | Check custom Apache configuration and mounted files |

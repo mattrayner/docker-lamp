@@ -31,6 +31,7 @@ post_max_size = ${PHP_POST_MAX_SIZE}
 date.timezone = ${PHP_TIMEZONE}
 mysqli.default_socket = /run/mysql/mysqld.sock
 pdo_mysql.default_socket = /run/mysql/mysqld.sock
+${PHP_MEMORY_LIMIT:+memory_limit = ${PHP_MEMORY_LIMIT}}
 EOF
 
 rm -f /run/lamp/apache2/tls.conf /run/lamp/apache2/http-redirect.conf

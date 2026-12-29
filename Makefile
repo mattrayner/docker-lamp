@@ -18,6 +18,7 @@ help:
 static:
 	./tests/test-static.sh
 	python3 tests/test-promote-release.py
+	python3 tests/test-check-updates.py
 
 test:
 	TEST_VARIANTS="$(VARIANTS)" ./tests/test.sh

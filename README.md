@@ -5,8 +5,9 @@ your application files on your computer and share that folder with the
 container at `/app`. Docker manages a separate storage area for your database.
 
 The images come with every PHP version that still gets security fixes (8.3 to
-8.6) and MySQL 9.7.4 LTS, on Ubuntu 22.04, 24.04, 26.04, or 26.10. Each image supports Intel/AMD processors (`amd64`)
-and ARM processors (`arm64`, including Apple silicon). It includes
+8.6) and MySQL 9.7.4 LTS, on Ubuntu 22.04, 24.04, 26.04, or 26.10. Each image
+supports Intel/AMD processors (`amd64`) and ARM processors (`arm64`, including
+Apple silicon). It includes
 [Composer](https://getcomposer.org/) for PHP dependencies and
 [Adminer](https://www.adminer.org/) for managing databases in your browser.
 
@@ -48,8 +49,8 @@ For another PHP version, change the end of the tag, for example to `-php8.4`:
 | 8.5 | 8.5.14 | December 2029 |
 | 8.6 | 8.6.1 | December 2030 |
 
-PHP 8.3, 8.4, and 8.6 are available from 1.2.1. Xdebug has no stable release for PHP 8.6 yet, so the 8.6 images
-come without it.
+PHP 8.3, 8.4, and 8.6 are available from 1.2.1. Xdebug has no stable release
+for PHP 8.6 yet, so the 8.6 images come without it.
 
 New PHP versions are added once released. A version is dropped in the first
 release after its security support ends; its old tags stay on Docker Hub but
@@ -65,12 +66,13 @@ with PHP 8.5 and will move to newer versions. To pin a release, use
 Each image includes Composer 2.11.4 and Adminer 6.3.4, which serves database
 administration at `/adminer/`. The PHP extensions cover common CMS and
 framework needs, including `gd`, `intl`, `bcmath`, `exif`, `soap`, `sodium`,
-and `zip`. See the [full list](docs/configuration.md#php-extensions).
+and `zip`. See the [full list](docs/configuration.md#php-extensions), and
+[how to add one](docs/configuration.md#adding-an-extension).
 
 ## Using the image
 
-The examples use Ubuntu 24.04. You can substitute either of the other tags
-without changing the commands. Run them from your project directory, with
+The examples use Ubuntu 24.04. You can use any other
+[tag](#image-versions) without changing the commands. Run them from your project directory, with
 Docker installed and running. If you haven't installed Docker yet, follow
 the [Docker installation guide](https://docs.docker.com/get-started/get-docker/)
 and the platform notes below. Installing Docker or WSL may require
@@ -403,14 +405,18 @@ non-transactional tables, and never back up by copying a live data directory.
 
 ## PHP configuration
 
-Put your extra `.ini` files in a local directory and mount it at
+For the settings people change most, add a variable to `docker run`, such as
+`-e PHP_MEMORY_LIMIT=256M` (from 1.3.0), `-e PHP_UPLOAD_MAX_FILESIZE=20M` or
+`-e PHP_POST_MAX_SIZE=20M`. See [all of them](docs/configuration.md#php-settings).
+
+For anything else, put `.ini` files in a local directory and mount it at
 `/etc/docker-lamp/php/conf.d:ro`. Files load in filename order after the
 image's settings. For example, a file named `99-app.ini` could contain:
 
 ```ini
-memory_limit = 256M
-upload_max_filesize = 20M
-post_max_size = 20M
+max_execution_time = 120
+max_input_vars = 5000
+display_errors = On
 ```
 
 If an override causes trouble, recreate the container with

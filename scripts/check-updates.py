@@ -7,19 +7,38 @@ source is never mistaken for "up to date".
 """
 import datetime
 import json
+import os
 import re
 import shlex
+import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WARNING_DAYS = 45
+ATTEMPTS = 4
 
 
 def fetch(url):
     request = urllib.request.Request(url, headers={"User-Agent": "docker-lamp-update-check"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode()
+    # Anonymous GitHub API requests share one small limit per address, which CI
+    # machines often exhaust. Never send the token anywhere else.
+    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
+        request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read().decode()
+        except OSError as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            permanent = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code not in (403, 429)
+            if permanent or attempt == ATTEMPTS:
+                raise SystemExit(f"{url}: {error}")
+            print(f"{url}: {error}; retrying", file=sys.stderr)
+            time.sleep(5 * 3 ** (attempt - 1))
 
 
 def read_env(path):

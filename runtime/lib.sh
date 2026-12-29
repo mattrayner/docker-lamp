@@ -91,6 +91,9 @@ validate_php_ini_values() {
             || runtime_error "${name} must be a PHP size such as 10M"
         export "${name}=${value}"
     done
+    # No default: writing one would override settings baked into a derived image.
+    [[ "${PHP_MEMORY_LIMIT:-0}" =~ ^(-1|[0-9]+[KMGkmg]?)$ ]] \
+        || runtime_error "PHP_MEMORY_LIMIT must be a PHP size such as 256M, or -1 for no limit"
     PHP_TIMEZONE=${PHP_TIMEZONE:-Europe/London}
     [[ "${PHP_TIMEZONE}" =~ ^[A-Za-z0-9_+/-]+$ ]] \
         || runtime_error "PHP_TIMEZONE must be a timezone name such as Europe/London"
