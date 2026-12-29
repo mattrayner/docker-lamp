@@ -104,8 +104,24 @@ user write access, or change ownership of the whole project.
 Docker Desktop, [rootless Docker](https://docs.docker.com/engine/security/rootless/),
 and [user-namespace remapping](https://docs.docker.com/engine/security/userns-remap/)
 can translate user IDs. In those setups, a host user numbered 1000 isn't
-necessarily the container user numbered 1000. Check how your Docker
-installation handles IDs before using the recipe above.
+necessarily the container user numbered 1000.
+
+For rootless Docker, find the first ID reserved for your account:
+
+```bash
+grep "^$(id -un):" /etc/subuid
+```
+
+The container user is the first number shown plus 999. If the output is
+`alex:100000:65536`, use `100999` instead of `1000` in the recipe above. To
+let the container read private files, such as a TLS key, without changing
+their owner:
+
+```bash
+setfacl -m u:100999:r secrets/tls.key secrets/mysql-admin-password
+```
+
+With Docker Engine that doesn't translate IDs, use `u:1000:r`.
 
 The container must also be able to read source files and open the folders
 that contain them. The usual `0644` file and `0755` folder permissions allow
@@ -302,8 +318,8 @@ supports it, and check your themes and plugins too. See the
 [WordPress requirements](https://wordpress.org/about/requirements/) for
 database and server requirements.
 
-1. [Download WordPress](https://wordpress.org/download/) and extract it into
-   `app/`. `app/index.php`, `app/wp-admin/`, and
+1. [Download WordPress](https://wordpress.org/download/), extract it, and move
+   the contents of its `wordpress/` folder into `app/`. `app/index.php`, `app/wp-admin/`, and
    `app/wp-content/` should exist. Prepare the upload directory and copy the
    sample configuration if this is an unconfigured installation:
 

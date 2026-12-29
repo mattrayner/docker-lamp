@@ -80,7 +80,7 @@ Read at every start.
 | `PHP_UPLOAD_MAX_FILESIZE` | `10M` | Digits with optional `K`, `M` or `G` | `upload_max_filesize` |
 | `PHP_POST_MAX_SIZE` | `10M` | Digits with optional `K`, `M` or `G` | `post_max_size` |
 | `PHP_MEMORY_LIMIT` | PHP's own, `128M` | Digits with optional `K`, `M` or `G`, or `-1` for no limit | `memory_limit`, for web requests and the command line. From 1.3.0 |
-| `PHP_TIMEZONE` | `Europe/London` | Timezone name known to PHP | `date.timezone` |
+| `PHP_TIMEZONE` | `Europe/London` | Timezone name known to PHP | `date.timezone`. MySQL stays on UTC |
 | `PHP_USER_OVERRIDES_DISABLED` | `0` | `0` or `1` | `1` ignores `/etc/docker-lamp/php/conf.d` |
 | `XDEBUG_ENABLED` | `0` | `0` or `1` | `1` loads Xdebug for Apache and the CLI. Not available for PHP 8.6 yet |
 | `XDEBUG_MODE`, `XDEBUG_CONFIG` | Xdebug's own | See [Xdebug settings](https://xdebug.org/docs/all_settings) | Configure Xdebug when enabled |
@@ -118,6 +118,35 @@ file for the `admin` account. Use it as
 
 Stop with at least a 75 second timeout (`--stop-timeout 75` or
 `stop_grace_period: 75s`) so MySQL can shut down cleanly.
+
+MySQL's binary logs, a second copy of recent changes, are kept in the
+database volume for three days.
+
+## Files that are never served
+
+Apache returns an error for any path containing a file or folder that starts
+with a dot, such as `.git`, except `.well-known`. It also refuses `.phtml` and
+`.phar` files. Other files under `APACHE_ROOT` are public, so point it at your
+application's public folder rather than the whole project.
+
+## Adding a database account later
+
+The `MYSQL_USER_*` variables only apply to an empty volume. For an existing
+one, open a MySQL prompt with your admin password:
+
+```bash
+docker exec -it docker-lamp mysql \
+  --protocol=socket --socket=/run/mysql/mysqld.sock -uadmin -p
+```
+
+Then create the account and give it access to one existing database:
+
+```sql
+CREATE USER 'my_app'@'localhost' IDENTIFIED BY 'choose-another-password';
+GRANT ALL PRIVILEGES ON my_application.* TO 'my_app'@'localhost';
+```
+
+Connect from PHP with the host `localhost`.
 
 ## Commands in the image
 

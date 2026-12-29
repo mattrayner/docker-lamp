@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# PID 1 ignores signals it has no handler for, so an early `docker stop` would
+# otherwise be lost and MySQL killed when the stop timeout runs out.
+trap 'exit 143' TERM INT
+
 # shellcheck source=lib.sh
 source /usr/local/lib/docker-lamp/runtime.sh
 
@@ -24,6 +28,12 @@ ensure_runtime_directory /run/lamp/supervisor
 ensure_runtime_directory /run/mysql
 ensure_runtime_directory /tmp
 
+# After a crash or SIGKILL these survive in the container's filesystem. Nothing
+# is running yet, so they can only name processes from the previous run.
+rm -f /run/lamp/apache2/apache2.pid /run/lamp/supervisor/supervisord.pid \
+    /run/lamp/supervisor/supervisor.sock /run/lamp/runtime-watchdog.pid \
+    /run/mysql/mysqld.pid /run/mysql/mysqld-init.pid /run/mysql/mysqld.sock /run/mysql/mysqld.sock.lock
+
 cat > /run/lamp/php/conf.d/99-docker-lamp.ini <<EOF
 ; Generated at container start in a declared writable runtime directory.
 upload_max_filesize = ${PHP_UPLOAD_MAX_FILESIZE}
@@ -43,9 +53,11 @@ RewriteRule ^/docker-lamp-health$ - [L]
 # Native TLS is documented as a public 443 -> container 8443 mapping. Strip
 # any HTTP authority port so requests received on 80 or 8080 never redirect
 # clients back to an HTTP port. This does not trust forwarded headers.
-RewriteCond %{HTTP_HOST} ^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]+)?$
-RewriteRule ^ https://%1%{REQUEST_URI} [R=302,L,NE]
-RewriteRule ^ https://localhost%{REQUEST_URI} [R=302,L,NE]
+# Copy the path from the request line: REQUEST_URI is already decoded, which
+# would change addresses containing %20, %23 or %25. Apache adds the query.
+RewriteCond "%{HTTP_HOST} %{THE_REQUEST}" "^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]+)? [^ ]+ (?:https?://[^/ ]+)?(/[^ ?]*)"
+RewriteRule ^ https://%1%2 [R=302,L,NE]
+RewriteRule ^ https://localhost%{REQUEST_URI} [R=302,L]
 EOF
     cat > /run/lamp/apache2/tls.conf <<EOF
 Listen 8443
@@ -92,6 +104,9 @@ pid-file = /run/mysql/mysqld.pid
 character-set-server = utf8mb4
 collation-server = utf8mb4_0900_ai_ci
 innodb-use-native-aio = ${MYSQL_USE_NATIVE_AIO}
+# MySQL keeps a second copy of every change for 30 days by default, which can
+# fill the volume. Three days still allows point-in-time recovery.
+binlog-expire-logs-seconds = 259200
 EOF
 
 sed -i "s/__MYSQL_BIND_ADDRESS__/${MYSQL_BIND_ADDRESS}/" /run/mysql/docker-lamp.cnf
@@ -121,7 +136,7 @@ case "${mysql_state}" in
         init_pid=$!
         init_status=0
         wait "${init_pid}" || init_status=$?
-        trap - TERM INT
+        trap 'exit 143' TERM INT
         if (( init_status != 0 )); then
             runtime_error 'MySQL initialization did not complete; preserving initializing lifecycle state'
         fi

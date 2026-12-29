@@ -166,7 +166,11 @@ if [[ -s "${MYSQL_MANIFEST}" ]]; then
     exec {manifest_fd}<&-
 fi
 
-timeout --kill-after=1s 10s mysqladmin --defaults-extra-file="${MYSQL_CLIENT_DEFAULTS}" shutdown
+# Flushing a large import to slow storage can take minutes. Giving up early
+# would reject a volume whose import succeeded. Run it in the background so a
+# termination signal is still handled at once.
+timeout --kill-after=1s 600s mysqladmin --defaults-extra-file="${MYSQL_CLIENT_DEFAULTS}" shutdown &
+wait "$!"
 wait "${MYSQLD_PID}"
 MYSQLD_PID=''
 mysql_write_state ready

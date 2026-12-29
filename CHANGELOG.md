@@ -1,3 +1,15 @@
+# 1.3.1
+
+- Fix the container failing to start, or running without MySQL, after a crash, power cut, or `docker kill`.
+- Stop serving files and folders whose names start with a dot, such as `.git` and `.env`, and `.phtml` and `.phar` source. `.well-known` still works.
+- Stop interrupting MySQL when it needs more than 45 seconds to start, such as during crash recovery.
+- Accept a first import when MySQL needs more than 10 seconds to shut down afterwards.
+- Handle `docker stop` during startup instead of waiting for a forced kill.
+- Keep MySQL's binary logs for 3 days instead of 30, so they use less disk space.
+- Keep encoded characters, such as `%20`, when redirecting HTTP to HTTPS.
+- Scan the ARM images for vulnerabilities. The weekly scan only covered Intel and AMD.
+- Fix the database setup examples and explain file permissions for rootless Docker.
+
 # 1.3.0
 
 - Support `Header` and `Expires` rules in `.htaccess`. Without Apache's `headers` and `expires` modules, one such line made the whole site return a 500 error.

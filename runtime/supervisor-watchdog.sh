@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Exits when Apache or MySQL is no longer running, which stops the container.
 set -euo pipefail
 
 readonly STARTUP_GRACE_SECONDS=45
@@ -7,18 +8,19 @@ started_at=${SECONDS}
 declare -A service_seen=([apache2]=0 [mysqld]=0)
 declare -A pid_missing_since=([apache2]=0 [mysqld]=0)
 
-service_restarting() {
-    local service=$1 status
+# Prints Supervisor's state, such as RUNNING, or nothing when it cannot answer.
+service_state() {
+    local service=$1 name state
 
-    status=$(supervisorctl status "${service}" 2>/dev/null) || return 1
-    [[ "${status}" == "${service}"* ]] || return 1
-    [[ "${status}" == *" STARTING "* || "${status}" == *" STOPPING "* ]]
+    # supervisorctl exits non-zero for a service that is not running.
+    read -r name state _ < <(supervisorctl status "${service}" 2>/dev/null || true) || true
+    [[ "${name:-}" != "${service}" ]] || printf '%s' "${state:-}"
 }
 
 within_restart_grace() {
-    local service=$1
+    local service=$1 state=$2
 
-    service_restarting "${service}" || return 1
+    [[ "${state}" == STARTING || "${state}" == STOPPING ]] || return 1
     if (( pid_missing_since[${service}] == 0 )); then
         pid_missing_since[${service}]=${SECONDS}
     fi
@@ -26,23 +28,33 @@ within_restart_grace() {
 }
 
 service_alive() {
-    local service=$1 pidfile=$2 pid
+    local service=$1 pidfile=$2 pid='' state command=''
 
-    if [[ ! -s "${pidfile}" ]]; then
-        [[ "${service_seen[${service}]}" == 0 && $(( SECONDS - started_at )) -lt ${STARTUP_GRACE_SECONDS} ]] && return 0
-        within_restart_grace "${service}" && return 0
-        printf 'Critical service %s did not create %s.\n' "${service}" "${pidfile}" >&2
+    if [[ -s "${pidfile}" ]] && read -r pid < "${pidfile}"; then
+        # Compare the name too: a dead service's PID can be reused.
+        if [[ "${pid}" =~ ^[0-9]+$ ]] && read -r command 2>/dev/null < "/proc/${pid}/comm" \
+            && [[ "${command}" == "${service}" ]]; then
+            service_seen[${service}]=1
+            pid_missing_since[${service}]=0
+            return 0
+        fi
+        # A supervised restart can briefly leave the old process's PID file behind.
+        state=$(service_state "${service}")
+        within_restart_grace "${service}" "${state}" && return 0
+        printf 'Critical service %s is not running.\n' "${service}" >&2
         return 1
     fi
-    read -r pid < "${pidfile}"
-    if [[ "${pid}" =~ ^[0-9]+$ ]] && kill -0 "${pid}" 2>/dev/null; then
-        service_seen[${service}]=1
-        pid_missing_since[${service}]=0
+
+    state=$(service_state "${service}")
+    # MySQL writes its PID file only after crash recovery or an upgrade, which
+    # can take minutes. Killing it then would only start the recovery again.
+    [[ "${service}" == mysqld && "${state}" == RUNNING ]] && return 0
+    if [[ "${service_seen[${service}]}" == 0 && "${state}" != FATAL && "${state}" != EXITED ]] \
+        && (( SECONDS - started_at < STARTUP_GRACE_SECONDS )); then
         return 0
     fi
-    # A supervised restart can briefly leave the old process's PID file behind.
-    within_restart_grace "${service}" && return 0
-    printf 'Critical service %s is not running.\n' "${service}" >&2
+    within_restart_grace "${service}" "${state}" && return 0
+    printf 'Critical service %s did not create %s.\n' "${service}" "${pidfile}" >&2
     return 1
 }
 
