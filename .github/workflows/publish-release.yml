@@ -102,9 +102,9 @@ jobs:
            docker compose -f docker-compose.test.yml -p "${TEST_COMPOSE_PROJECT}" logs --no-color || true
 
   kubernetes-restricted:
-    # Run after the native matrix, but do not add a credentialed or publishing
-    # path for PRs, pushes, manual runs, or prereleases.
-    needs: integration
+    # Builds its own image, so it need not wait for the native matrix. Do not
+    # add a credentialed or publishing path for PRs, pushes or prereleases.
+    needs: static
     if: github.event_name != 'release' || github.event.release.prerelease
     timeout-minutes: 45
     runs-on: ubuntu-24.04
@@ -428,7 +428,7 @@ jobs:
           name: candidate-metadata-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.version }}-php${{ matrix.php_slug }}-${{ matrix.architecture }}
           path: candidate-metadata.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
       - name: Collect Docker Compose logs
         if: failure()

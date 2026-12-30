@@ -2,6 +2,10 @@
 # Runs as PID 1 after entrypoint.sh has validated settings and prepared MySQL.
 set -euo pipefail
 
+# Remember a signal that arrives before cleanup is ready to handle it.
+stop_requested=0
+trap 'stop_requested=1' TERM INT
+
 /usr/bin/supervisord -c /etc/supervisor/supervisord.conf &
 supervisord_pid=$!
 /usr/local/bin/supervisor-watchdog &
@@ -42,6 +46,7 @@ cleanup() {
 }
 
 trap 'cleanup 0 "received termination signal"' TERM INT
+(( stop_requested == 0 )) || cleanup 0 "received termination signal"
 set +e
 wait -n "${supervisord_pid}" "${watchdog_pid}"
 status=$?

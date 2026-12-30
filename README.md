@@ -340,6 +340,8 @@ You can also create a database and a separate application account at first
 startup. Set `MYSQL_USER_NAME`, `MYSQL_USER_DB`, and `MYSQL_USER_PASS`
 together when starting with an empty volume. `MYSQL_USER_PASS_FILE` can
 replace the password value. Use this account in your app rather than `admin`.
+These settings do nothing on an existing volume; see
+[adding an account later](docs/configuration.md#adding-a-database-account-later).
 
 MySQL listens on `127.0.0.1` inside the container by default. PHP and Adminer
 can connect without publishing port `3306`. To allow an external database
@@ -352,7 +354,9 @@ the [storage and recovery guide](docs/kubernetes.md) before changing this.
 To set up a database, you can supply SQL files in
 `/docker-entrypoint-initdb.d`. They run once, in filename order, before the
 web server starts. The directory can contain `.sql`, `.sql.gz`, and readable
-executable scripts. Only mount files you trust.
+executable scripts. Only mount files you trust. Start each SQL file with
+`USE my_application;` unless it selects a database itself. If you also set
+`MYSQL_USER_DB`, that database already exists, so don't create it again.
 
 This example uses a separate, empty volume. If you have already followed the
 quick start, stop that container first to free port `8080`:
@@ -360,7 +364,7 @@ quick start, stop that container first to free port `8080`:
 ```bash
 docker stop docker-lamp
 mkdir -p mysql-init
-printf 'CREATE DATABASE my_application;\n' > mysql-init/10-create-database.sql
+printf 'CREATE DATABASE IF NOT EXISTS my_application;\n' > mysql-init/10-create-database.sql
 docker volume create docker-lamp-mysql-init-2404
 
 docker run --detach --name docker-lamp-init --stop-timeout 75 \
@@ -443,6 +447,7 @@ configure any proxy-aware application settings separately.
 To serve HTTPS directly, prepare a certificate, its matching private key,
 and a MySQL password file in a local `secrets` directory. All three files
 must be readable by `1000:1000`; don't make the private key world-readable.
+See [file permissions](examples/README.md#preparing-writable-directories).
 Stop any container using the database volume before starting this one:
 
 ```bash
@@ -459,7 +464,8 @@ docker run --detach --name docker-lamp-tls --stop-timeout 75 \
 ```
 
 Use a certificate valid for the hostname you browse to. With this mapping,
-HTTP on host port `80` redirects to HTTPS on host port `443`. Inside the
+HTTP on host port `80` redirects to HTTPS on host port `443`. The redirect
+always uses port `443`, even if you publish HTTPS elsewhere. Inside the
 container, TLS uses `8443`, and is only enabled when requested. For an
 existing volume, the password file must contain its existing admin password.
 

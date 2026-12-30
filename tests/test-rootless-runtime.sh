@@ -145,6 +145,10 @@ run_failure_fixture() {
         control-channel)
             docker exec "${container}" bash -ec 'rm /run/lamp/supervisor/supervisor.sock; kill -TERM "$(cat /run/lamp/apache2/apache2.pid)"'
             ;;
+        reused-pid)
+            # A dead MySQL's PID can belong to another process after a restart.
+            docker exec "${container}" bash -ec 'cat /run/lamp/supervisor/supervisord.pid > /run/mysql/mysqld.pid'
+            ;;
         *) fail "unknown failure fixture ${failure}" ;;
     esac
     assert_container_failed "${container}"
@@ -154,17 +158,21 @@ run_failure_fixture() {
 run_restricted_source_fixture() {
     local container
     container=$(rootless_resource_name "source-${SERVICE}")
-    local fixture_root state_root
+    local fixture_root state_root path
 
     fixture_root=$(mktemp -d)
     state_root=$(mktemp -d)
     mkdir -p "${fixture_root}/public"
     printf 'selected-root\n' > "${fixture_root}/public/index.html"
     printf 'not-public\n' > "${fixture_root}/private.txt"
+    mkdir -p "${fixture_root}/public/.git" "${fixture_root}/public/.well-known"
+    for path in .git/config .hidden-settings page.phtml archive.phar .well-known/allowed; do
+        printf 'fixture\n' > "${fixture_root}/public/${path}"
+    done
     # CI's checkout user is not the fixed runtime UID. Make this host-owned,
     # read-only source fixture traversable before mounting it at /app.
-    chmod 0755 "${fixture_root}" "${fixture_root}/public"
-    chmod 0644 "${fixture_root}/public/index.html" "${fixture_root}/private.txt"
+    chmod 0755 "${fixture_root}"
+    make_fixture_world_readable "${fixture_root}"
     docker run --rm --user 0:0 --entrypoint /bin/chown \
         --mount "type=bind,src=${state_root},dst=/state" \
         "$(runtime_test_image)" -R 1000:1000 /state >/dev/null
@@ -196,6 +204,11 @@ run_restricted_source_fixture() {
     docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/ | match -Fxq selected-root
     ! docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/private.txt >/dev/null 2>&1 \
         || fail "${container} exposed a file outside APACHE_ROOT"
+    for path in .git/config .hidden-settings page.phtml archive.phar; do
+        ! docker exec "${container}" curl --fail --silent "http://127.0.0.1:8080/${path}" >/dev/null 2>&1 \
+            || fail "${container} served the private file ${path}"
+    done
+    docker exec "${container}" curl --fail --silent http://127.0.0.1:8080/.well-known/allowed | match -Fxq fixture
     docker rm --force "${container}" >/dev/null
     remove_fixture_paths "${fixture_root}" "${state_root}"
 }
@@ -435,6 +448,59 @@ run_persistent_shutdown_fixture() {
         | match -Fxq rootless_persistence_check
     docker rm --force "${second}" >/dev/null
     docker volume rm "${volume}" >/dev/null
+}
+
+# Unlike the restricted fixtures, keep /run in the container's own filesystem,
+# as in the README, so files from a killed run are there at the next start.
+run_unclean_restart_fixture() {
+    local container round
+    container=$(rootless_resource_name "unclean-restart-${SERVICE}")
+
+    docker rm --force --volumes "${container}" >/dev/null 2>&1 || true
+    docker run --detach --name "${container}" -e MYSQL_USE_NATIVE_AIO=0 \
+        -e "MYSQL_ADMIN_PASS=unclean-restart-password-${SERVICE}" "$(runtime_test_image)" >/dev/null
+    wait_for_direct_service "${container}"
+    for round in 1 2; do
+        docker kill "${container}" >/dev/null
+        docker start "${container}" >/dev/null
+        wait_for_direct_service "${container}"
+        sleep 3
+        docker exec "${container}" docker-lamp-healthcheck >/dev/null \
+            || { docker logs "${container}" >&2 || true; fail "${container} was unhealthy after unclean stop ${round}"; }
+    done
+
+    # MySQL has no PID file during crash recovery; the watchdog must wait.
+    docker exec "${container}" rm /run/mysql/mysqld.pid
+    sleep 5
+    [[ "$(docker inspect --format '{{.State.Running}}' "${container}")" == true ]] \
+        || { docker logs "${container}" >&2 || true; fail "${container} stopped while MySQL was still starting"; }
+
+    # A stop request during startup must not be lost until Docker sends SIGKILL.
+    docker stop --time 70 "${container}" >/dev/null
+    docker start "${container}" >/dev/null
+    docker stop --time 40 "${container}" >/dev/null
+    [[ "$(docker inspect --format '{{.State.ExitCode}}' "${container}")" != 137 ]] \
+        || { docker logs "${container}" >&2 || true; fail "${container} ignored a stop request during startup"; }
+    docker rm --force --volumes "${container}" >/dev/null
+}
+
+# A large import can take longer than ten seconds to flush at shutdown.
+run_slow_init_shutdown_fixture() {
+    local imports_root container
+    imports_root=$(mktemp -d)
+    container=$(rootless_resource_name "slow-init-shutdown-${SERVICE}")
+    printf '%s\n' '#!/bin/sh' \
+        '(pkill -STOP -x mysqld; sleep 14; pkill -CONT -x mysqld) >/dev/null 2>&1 &' > "${imports_root}/10-pause"
+    chmod 0755 "${imports_root}" "${imports_root}/10-pause"
+
+    docker rm --force "${container}" >/dev/null 2>&1 || true
+    restricted_run "${container}" --tmpfs /var/lib/mysql:uid=1000,gid=1000,mode=0750 \
+        --mount "type=bind,src=${imports_root},dst=/docker-entrypoint-initdb.d,readonly" \
+        -e MYSQL_ADMIN_PASS=slow-init-shutdown-password
+    wait_for_direct_service "${container}"
+    docker exec "${container}" cat /var/lib/mysql/.docker-lamp-mysql-state | match -Fxq ready
+    docker rm --force "${container}" >/dev/null
+    rm -rf -- "${imports_root}"
 }
 
 run_forced_shutdown_fixture() {
@@ -733,14 +799,14 @@ run_unresponsive_init_shutdown_fixture() {
     done
     [[ "$(docker logs "${container}" 2>&1)" == *'Running trusted initialization imports'* ]] \
         || fail "${container} did not reach its import"
+    # Initialization gives a slow server ten minutes to shut down, but a stop
+    # request must end an unresponsive one promptly, without Docker's SIGKILL.
+    sleep 3
     started=${SECONDS}
-    for _ in $(seq 1 55); do
-        if [[ "$(docker inspect --format '{{.State.Running}}' "${container}")" == false ]]; then
-            break
-        fi
-        sleep 1
-    done
+    docker stop --time 75 "${container}" >/dev/null
     elapsed=$((SECONDS - started))
+    [[ "$(docker inspect --format '{{.State.ExitCode}}' "${container}")" != 137 ]] \
+        || fail "${container} was killed by Docker instead of stopping itself"
     assert_container_failed "${container}"
     (( elapsed <= 50 )) || fail "${container} did not bound temporary-server shutdown (${elapsed}s)"
     docker logs "${container}" 2>&1 | match -Fq 'forcing termination' \
@@ -843,7 +909,7 @@ run_term_during_sql_import_fixture() {
 run_phase3_transport_php_backup_fixture() {
     local xdebug_enabled=1 xdebug_page='xdebug=on memory=17M'
     [[ -n "${XDEBUG_VERSION}" ]] || { xdebug_enabled=0; xdebug_page='xdebug=off memory=17M'; }
-    local container invalid http_binding https_binding http_port https_port
+    local container invalid path http_binding https_binding http_port https_port
     container=$(rootless_resource_name "phase3-${SERVICE}")
     invalid=$(rootless_resource_name "phase3-invalid-tls-${SERVICE}")
     local state_root app_root override_root tls_root dump_file stderr_file password="phase3-password-${SERVICE}"
@@ -893,6 +959,13 @@ run_phase3_transport_php_backup_fixture() {
     curl --silent --show-error --dump-header - --output /dev/null --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" -H 'X-Forwarded-Proto: https' http://phase3.local/ \
         | match -Fxq $'Location: https://phase3.local/\r'
+    # Encoded characters and the query must reach HTTPS unchanged.
+    for path in '/a%20b' '/100%25' '/tag/c%23/list?x=1&y=%26' '/what%3Fx=1?z=2'; do
+        curl --silent --show-error --dump-header - --output /dev/null --noproxy '*' \
+            --connect-to "phase3.local:80:127.0.0.1:${http_port}" "http://phase3.local${path}" \
+            | match -Fxq "Location: https://phase3.local${path}"$'\r' \
+            || fail "${container} changed ${path} when redirecting to HTTPS"
+    done
     curl --fail --silent --cacert "${tls_root}/cert.pem" --location --noproxy '*' \
         --connect-to "phase3.local:80:127.0.0.1:${http_port}" --connect-to "phase3.local:443:127.0.0.1:${https_port}" \
         http://phase3.local/xdebug.php \
@@ -994,6 +1067,9 @@ for variant in "${VARIANTS[@]}"; do
     run_failure_fixture mysqld
     run_failure_fixture watchdog
     run_failure_fixture control-channel
+    run_failure_fixture reused-pid
+    run_unclean_restart_fixture
+    [[ "${variant}" == 2204 ]] && run_slow_init_shutdown_fixture
     [[ "${variant}" == 2204 ]] && run_forced_shutdown_fixture
     [[ "${variant}" == 2204 ]] && run_mysql_force_kill_fixture
 done
